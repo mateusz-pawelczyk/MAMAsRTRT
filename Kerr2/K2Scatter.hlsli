@@ -64,7 +64,9 @@ bool K2Scatter(inout K2Ray ray,K2Hit h,K2Field f,K2Mat mat,uint key,
         if (!mirror) next = K2Medium(ray.x,h.prim,entering);
         float3 pr,pt;
         bool tir;
-        R = K2Interface(h.p,h.grad,ray.n,next,f,pr,pt,tir);
+        K2Prim surface = gPrims[h.prim];
+        float radius = surface.kind == K2_PRIM_SPHERE ? surface.p1.x : 0;
+        R = K2Interface(h.p,h.grad,ray.n,next,f,radius,pr,pt,tir);
         if (mirror) {
             R=1;
             act=77; // M

@@ -11,6 +11,7 @@ public:
     void Upload(const std::vector<K2Prim>&, const std::vector<K2Node>&, const std::vector<K2Mat>&);
     double Render(const K2Constants&, ID3D12Resource* target=nullptr,
                   std::vector<unsigned>* rgba=nullptr, std::vector<float>* inspect=nullptr);
+    void Help(const std::wstring&);
     void Capture(const std::wstring& dir);
 private:
     template<class T> using Ptr = Microsoft::WRL::ComPtr<T>;
@@ -27,5 +28,8 @@ private:
     Ptr<ID3D12RootSignature> root;
     Ptr<ID3D12PipelineState> render, scale;
     UINT64 seq = 0, freq = 0;
+    Buffer help;
+    std::wstring lastHelp;
+    bool showHelp=false;
     Buffer scene[3], hdr, pixels, events, scaled, readback;
 };

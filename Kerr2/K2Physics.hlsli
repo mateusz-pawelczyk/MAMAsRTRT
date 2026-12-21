@@ -9,7 +9,7 @@
 //   g^{mu nu} = eta^{mu nu} - Q L^mu L^nu, L^mu = (-1, ell)
 //   medium (static, isotropic, non-dispersive index n): Gordon metric, H = 1/2 (... + (1-n^2) p_T^2 / A)
 //
-// All functions are FP32. Coordinates are relative to the hole (the host shifts them before upload).
+// FP32 except for the critical refraction discriminant. Coordinates are relative to the hole (the host shifts them before upload).
 
 #ifndef K2_PHYSICS_HLSLI
 #define K2_PHYSICS_HLSLI
@@ -143,7 +143,7 @@ float3 K2LocalFromCoordGradient(float3 m, K2Field f)
 //   reflection: p' = p - 2 q N;  transmission: q' = sgn(q) sqrt(q^2 + (n2^2 - n1^2)/A),  p' = p + (q' - q) N
 // Returns the unpolarised Fresnel power reflectance R (1 for total internal reflection) and
 // writes both candidate covectors. tir = true if the radicand is negative.
-float K2Interface(float3 p, float3 m, float n1, float n2, K2Field f,
+float K2Interface(float3 p, float3 m, float n1, float n2, K2Field f, float sphereRadius,
                   out float3 pRefl, out float3 pTrans, out bool tir)
 {
     float lm = dot(f.l, m);
@@ -151,7 +151,36 @@ float K2Interface(float3 p, float3 m, float n1, float n2, K2Field f,
     float P = dot(f.l, p) - 1.0f;
     float q = dot(N, p - f.Q * P * f.l);
     pRefl = p - 2.0f * q * N;
+    // No interface at an internal boundary between equal-index volumes.
+    // Keep pRefl available for the ideal mirror, even at grazing incidence.
+    if (n1 == n2) {
+        tir = false;
+        pTrans = p;
+        return 0.0f;
+    }
     float rad = q * q + (n2 * n2 - n1 * n1) / f.A;
+    [branch] if (n1 > n2 && abs(rad) < 1e-4f * n1*n1 / f.A) {
+        // Recompute the sign before division. Rounding the denominator to
+        // float afterwards cannot change that sign. Avoid FP64 sqrt/div.
+        double3 u = (double3)m, v = (double3)p, l = (double3)f.l;
+        double i = (double)n1, j = (double)n2;
+        if (f.Q == 0 && sphereRadius > 0) {
+            // At a sphere m=2(X-C). In flat space the tangential momentum
+            // follows from the impact parameter. Using the known radius
+            // removes first-order sensitivity to error along the ray.
+            double3 k = double3(u.y*v.z-u.z*v.y,u.z*v.x-u.x*v.z,u.x*v.y-u.y*v.x);
+            double b = (double)sphereRadius * 2.0;
+            double den = b*b*(v.x*v.x+v.y*v.y+v.z*v.z);
+            rad = (float)(j*j*den-i*i*(k.x*k.x+k.y*k.y+k.z*k.z))/(float)den;
+        } else {
+            double Q = (double)f.Q, A = 1.0-Q;
+            double ldot = l.x*u.x+l.y*u.y+l.z*u.z;
+            double ptilde = l.x*v.x+l.y*v.y+l.z*v.z-1.0;
+            double qraw = u.x*v.x+u.y*v.y+u.z*v.z-Q*ptilde*ldot;
+            double den = u.x*u.x+u.y*u.y+u.z*u.z-Q*ldot*ldot;
+            rad = (float)(qraw*qraw*A+(j*j-i*i)*den)/(float)(A*den);
+        }
+    }
     tir = rad < 0.0f;
     if (tir) {
         pTrans = pRefl;

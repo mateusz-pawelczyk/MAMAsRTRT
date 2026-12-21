@@ -8,6 +8,8 @@
 #include <winrt/Windows.Foundation.Collections.h>
 #include <winrt/Windows.Data.Json.h>
 #pragma comment(lib,"windowsapp.lib")
+#pragma comment(lib,"gdi32.lib")
+#pragma comment(lib,"user32.lib")
 #undef min
 #undef max
 
@@ -63,6 +65,9 @@ ComPtr<IDxcBlob> Compile(const wchar_t* shader) {
 }
 
 void K2GPU::Init(ID3D12Device* d, ID3D12CommandQueue* q) {
+    D3D12_FEATURE_DATA_D3D12_OPTIONS options{};
+    Check(d->CheckFeatureSupport(D3D12_FEATURE_D3D12_OPTIONS,&options,sizeof options),"D3D12 options");
+    if(!options.DoublePrecisionFloatShaderOps) throw std::runtime_error("Kerr2 requires shader doubles");
     device=d;
     queue=q;
     Check(q->GetTimestampFrequency(&freq),"timestamp frequency");
@@ -142,6 +147,49 @@ void K2GPU::Upload(const std::vector<K2Prim>& p,const std::vector<K2Node>& n,con
     Submit();
 }
 
+// Opaque native-resolution help strip. It never enters HDR, captures or the
+// physical pixel buffer. Since Submit waits for its fence, one upload suffices.
+void K2GPU::Help(const std::wstring& text){
+    showHelp=!text.empty();
+    if(!showHelp || text==lastHelp) return;
+    constexpr UINT bytes=1024*48*4;
+    if(!help) help=Allocate(bytes,D3D12_HEAP_TYPE_UPLOAD,D3D12_RESOURCE_STATE_GENERIC_READ);
+    BITMAPINFO info={};
+    auto& h=info.bmiHeader;
+    h.biSize=sizeof h; h.biWidth=1024; h.biHeight=-48; h.biPlanes=1; h.biBitCount=32;
+    void* bits=nullptr;
+    auto dc=CreateCompatibleDC(nullptr);
+    auto bitmap=CreateDIBSection(dc,&info,DIB_RGB_COLORS,&bits,nullptr,0);
+    if(!dc || !bitmap){
+        if(dc) DeleteDC(dc);
+        if(bitmap) DeleteObject(bitmap);
+        showHelp=false;
+        return;
+    }
+    auto old=SelectObject(dc,bitmap);
+    auto font=CreateFontW(-16,0,0,0,FW_MEDIUM,FALSE,FALSE,FALSE,DEFAULT_CHARSET,
+        OUT_DEFAULT_PRECIS,CLIP_DEFAULT_PRECIS,ANTIALIASED_QUALITY,DEFAULT_PITCH,L"Segoe UI");
+    auto priorFont=SelectObject(dc,font);
+    RECT r={0,0,1024,48};
+    SetBkColor(dc,RGB(24,22,18));
+    ExtTextOutW(dc,0,0,ETO_OPAQUE,&r,nullptr,0,nullptr);
+    SetTextColor(dc,RGB(245,245,245));
+    r.left=12; r.top=3;
+    DrawTextW(dc,text.c_str(),-1,&r,DT_LEFT|DT_NOPREFIX);
+    GdiFlush();
+    void* dst=nullptr;
+    D3D12_RANGE empty={};
+    auto hr=help->Map(0,&empty,&dst);
+    if(SUCCEEDED(hr)){
+        memcpy(dst,bits,bytes);
+        help->Unmap(0,nullptr);
+        lastHelp=text;
+    }
+    SelectObject(dc,priorFont); SelectObject(dc,old);
+    DeleteObject(font); DeleteObject(bitmap); DeleteDC(dc);
+    Check(hr,"help upload");
+}
+
 double K2GPU::Render(const K2Constants& c,ID3D12Resource* target,std::vector<unsigned>* rgba,std::vector<float>* inspect) {
     const UINT w=c.cWidth,h=c.cHeight;
     const UINT64 count=UINT64(w)*h;
@@ -200,6 +248,12 @@ double K2GPU::Render(const K2Constants& c,ID3D12Resource* target,std::vector<uns
         D3D12_PLACED_SUBRESOURCE_FOOTPRINT fp{0,{DXGI_FORMAT_R8G8B8A8_UNORM,tw,th,1,stride*4}};
         CD3DX12_TEXTURE_COPY_LOCATION to(target,0u),from(b,fp);
         list->CopyTextureRegion(&to,0,0,0,&from,nullptr);
+        if(showHelp){
+            D3D12_PLACED_SUBRESOURCE_FOOTPRINT strip{0,{DXGI_FORMAT_R8G8B8A8_UNORM,1024,48,1,4096}};
+            CD3DX12_TEXTURE_COPY_LOCATION source(help.Get(),strip);
+            D3D12_BOX box{0,0,0,std::min(tw,1024u),std::min(th,48u),1};
+            list->CopyTextureRegion(&to,0,0,0,&source,&box);
+        }
         transition(target,D3D12_RESOURCE_STATE_COPY_DEST,D3D12_RESOURCE_STATE_PRESENT);
         transition(b,src,uav);
     }

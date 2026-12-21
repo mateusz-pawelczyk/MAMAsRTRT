@@ -105,6 +105,15 @@ static void logPath(std::ostream& out,const std::vector<float>& e){
 void K2World::Draw(FPSCamera& cam,ID3D12Resource* target){
     auto d=target->GetDesc();
     auto c=Camera(cam,unsigned(d.Width)/divisor,d.Height/divisor);
+    if(details){
+        std::wostringstream msg;
+        const wchar_t* views[]={L"Light",L"IDs",L"Hits",L"Steps"};
+        msg<<L"MAMAsRTRT    /    "<<(gravity?(spin?L"Kerr":L"Schwarzschild"):L"Flat")
+           <<L"    /    a* "<<c.cA<<L"    /    rg "<<scale<<L"    /    ID "<<c.cTargetObj
+           <<L"    /    "<<views[view]<<L"    /    "<<c.cWidth<<L"x"<<c.cHeight<<L"    /    Seed "<<seed
+           <<L"\n1-3 Poses      G Gravity      Arrows Spin      0 / 9 Presets      V View      I Inspect      U Resolution      H Hide      J Original      K Disk";
+        gpu.Help(msg.str());
+    } else gpu.Help(L"");
     std::vector<float> e;
     ms=gpu.Render(c,target,nullptr,inspect?&e:nullptr);
     if(inspect){std::ofstream f("k2-inspect.txt");logPath(f,e);inspect=false;}
@@ -120,6 +129,7 @@ static void bmp(fs::path file,unsigned w,unsigned h,std::vector<unsigned> pixels
     if(!out) throw std::runtime_error("BMP write failed");
 }
 void K2World::Shots(FPSCamera& cam,const std::wstring& directory,int spp){
+    if(spp<0 || spp>65536) throw std::runtime_error("Invalid sample count");
     fs::path dir(directory);
     fs::create_directories(dir);
     std::ofstream out(dir/"scene.txt");

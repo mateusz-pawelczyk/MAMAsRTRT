@@ -79,12 +79,7 @@
     <FxCompile>
       <EntryPointName />
     </FxCompile>
-    <PostBuildEvent>
-      <Command>(robocopy "$(WDKBinRoot)\x64"  "$(TargetDir)\" dxcompiler.dll dxil.dll) ^&amp; IF %ERRORLEVEL% LSS 8 SET ERRORLEVEL = 0</Command>
-    </PostBuildEvent>
-    <PostBuildEvent>
-      <Message>Copy dxcompiler.dll and dxil.dll to target folder</Message>
-    </PostBuildEvent>
+
   </ItemDefinitionGroup>
   <ItemDefinitionGroup Condition="'$(Configuration)|$(Platform)'=='Release|x64'">
     <ClCompile>
@@ -117,12 +112,7 @@
     <FxCompile>
       <EntryPointName />
     </FxCompile>
-    <PostBuildEvent>
-      <Command>(robocopy "$(WDKBinRoot)\x64"  "$(TargetDir)\" dxcompiler.dll dxil.dll) ^&amp; IF %ERRORLEVEL% LSS 8 SET ERRORLEVEL = 0</Command>
-    </PostBuildEvent>
-    <PostBuildEvent>
-      <Message>Copy dxcompiler.dll and dxil.dll to target folder</Message>
-    </PostBuildEvent>
+
   </ItemDefinitionGroup>
   <ItemGroup>
     <ClInclude Include="BaseObjectClass.h" />
@@ -204,4 +194,13 @@
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
   <ImportGroup Label="ExtensionTargets">
   </ImportGroup>
+  <!-- The DXC pair already tracked with this project is the tested runtime.
+       Copy only into other output directories. No WDK installation required. -->
+  <Target Name="DeployProjectDXC" AfterTargets="Build">
+    <ItemGroup>
+      <DxcRuntime Include="$(ProjectDir)bin\x64\Debug\dxcompiler.dll;$(ProjectDir)bin\x64\Debug\dxil.dll" />
+    </ItemGroup>
+    <Copy SourceFiles="@(DxcRuntime)" DestinationFolder="$(TargetDir)" SkipUnchangedFiles="true"
+          Condition="'$(TargetDir)' != '$(ProjectDir)bin\x64\Debug\'" />
+  </Target>
 </Project>

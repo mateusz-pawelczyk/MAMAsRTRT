@@ -53,12 +53,13 @@ int main(int argc,char**argv) try {
         auto fixture=[&](std::string name,K2Prim p,unsigned mat=4){
             std::vector<K2Prim> ps{p};std::vector<K2Node> ns; K2Build(ps,ns);
             c.cNodeCount=unsigned(ns.size()); c.cPrimCount=1;
-            K2Mat m{}; m.type=mat;m.ior=1.5f;
+            K2Mat m{}; m.type=mat;m.ior=name=="equal"?1.f:1.5f;
             gpu.Upload(ps,ns,{m});
             for(auto flag:{0u,8u,24u}) trace(name,c,flag);
         };
         c.cEye={20,0,0}; c.cFwd={-1,0,0};
         fixture("endpoint",{{18,0,0},0,{1,0,0}});
+        fixture("equal",{{18,0,0},0,{1,0,0}},2);
         c.cFocal=1.5f;
         fixture("exit",{{20,0,0},0,{1.5f,0,0}},2);
         for(int i=-2;i<=2;++i){

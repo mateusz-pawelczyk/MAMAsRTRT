@@ -1133,6 +1133,11 @@ void D3D12HelloTriangle::CheckRaytracingSupport() {
 //
 //
 void D3D12HelloTriangle::OnKeyDown(UINT8 key) {
+    if(key==VK_F1 && !field.held[key]){
+        field.held[key]=true;
+        MessageBoxW(Win32Application::GetHwnd(),L"J  Kerr field / original DXR    K  Disk\nWASD  Walk    Shift  Run    Space  Jump    Ctrl  Crouch    F  Fly    C + wheel  Zoom    R  Respawn\n\nField: 1 / 2 / 3  Poses    G  Gravity    Left / Right  Spin    0 / 9  Presets\nV  View    U  Resolution    I  Centre ray to k2-inspect.txt    H  Overlay",L"MAMAsRTRT",MB_OK);
+        return;
+    }
     if(key=='J' && !field.held[key]){
         field.held[key]=true;
         if(field.active && !m_kerrMode){

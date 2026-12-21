@@ -30,7 +30,16 @@ for (name,f),entries in rows.items():
             e=rows[name,flag][0]
             print(name,flag,e['kind'],e['act'],e['R'])
             assert e['kind']==('3' if name=='chord' else '1')
-            if name.startswith('tir'):assert e['act']==('I' if int(name[3:])>0 else 'T')
+            if name=='equal':
+                assert [v['act'] for v in rows[name,flag]]==['T','T','H']
+                assert all(float(v['R'])==0 and float(v['n'])==1 for v in rows[name,flag])
+            if name.startswith('tir'):
+                assert e['act']==('I' if int(name[3:])>0 else 'T')
+                b=float(np.float32(e['y0']))
+                ci=np.sqrt(1-b*b)
+                ct=np.sqrt(max(0,1-2.25*b*b))
+                R=.5*(((1.5*ci-ct)/(1.5*ci+ct))**2+((ci-1.5*ct)/(ci+1.5*ct))**2)
+                assert abs(float(e['R'])-R)<1e-5,(R,e)
         continue
     a=float(first['spin']);x=vector(first,'x0 y0 z0');d=vector(first,'dx dy dz')
     n=1.;p=o.start(x,d,1,a,n);y0=np.r_[x,p,0]
