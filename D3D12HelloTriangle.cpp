@@ -188,6 +188,74 @@ void D3D12HelloTriangle::EnterField() {
     m_camera->Update(0);
 }
 
+void D3D12HelloTriangle::CheckField(const std::wstring& directory,bool bench){
+    CreateDirectoryW(directory.c_str(),nullptr);
+    std::ofstream out(directory+(bench?L"/times.csv":L"/inputs.txt"));
+    if(!out) throw std::runtime_error("Can't open test log");
+    auto key=[&](UINT8 k){OnKeyDown(k);OnKeyUp(k);};
+    auto& cam=*m_camera;
+    auto tick=[&](float dt){ if(cam.Update(dt)) field.frame=0; };
+    if(!bench){
+        field.divisor=8;
+        auto sample=[&](const char* name){
+            tick(.016f);
+            auto c=field.Camera(cam,240,135);
+            out<<name<<" "<<c.cEye.x<<" "<<c.cEye.y<<" "<<c.cEye.z<<" "<<c.cFocal<<" "<<c.cFrame<<" "<<field.fingerprint<<std::endl;
+            if(c.cFrame || XMVectorGetX(XMVector3Length(XMLoadFloat3(&c.cEye)))<3)
+                throw std::runtime_error("Unsafe pose or stale frame");
+            std::vector<unsigned> a,b;
+            field.gpu.Render(c,nullptr,&a);
+            c.cAccumulate=0;
+            field.gpu.Render(c,nullptr,&b);
+            if(a!=b) throw std::runtime_error("Stale HDR");
+            OnRender();
+            return a;
+        };
+        auto initial=sample("initial");
+        OnMouseMove(33,-17); if(sample("mouse")==initial) throw std::runtime_error("Mouse");
+        OnKeyDown('W'); OnKeyDown(VK_SHIFT); sample("run");
+        OnKeyDown(VK_SPACE); tick(.04f); sample("jump"); OnFocusLost();
+        OnKeyDown('C'); OnMouseWheel(120); sample("zoom"); OnFocusLost();
+        key('1'); OnKeyDown(VK_CONTROL); sample("crouch"); OnFocusLost();
+        for(UINT8 k:{'2','3','G','0','G','9','V','V','V','V'}){ key(k); sample("key"); }
+        key('K'); OnUpdate(); OnRender(); key('K'); sample("K");
+        key('J'); OnUpdate(); OnRender(); key('J'); sample("J");
+        key('1'); if(initial!=sample("reset")) throw std::runtime_error("Reset differs");
+        cam.Preview(field.center.x,field.center.z,44,1,48);
+        field.frame=0;
+        sample("exclusion");
+        out<<"PASS"<<std::endl;
+        return;
+    }
+    using clock=std::chrono::steady_clock;
+    out<<"run,width,height,sample,gpu_ms,total_ms,present_ms,frame,focal\n";
+    for(int run=0;run<=7;++run){
+        field.active=run!=0;
+        field.gravity=run!=1;
+        field.Pose(cam,run==3?1:run==4?2:0);
+        field.divisor=run==7?1:4;
+        m_frameBuffer.frameIndex=0;
+        m_frameBuffer.cameraMoved=true;
+        const int warm=run==7?8:120, count=run==7?64:600;
+        for(int i=-warm;i<count;++i){
+            auto begin=clock::now();
+            if(i==0) field.frame=0;
+            if(run==2){
+                field.Pose(cam,0,.4f*sinf(.025f*i));
+                if(i%120>60) cam.OnKeyDown('C');
+                tick(.016f);
+            }
+            if(run==6) field.frame=0;
+            if(run==0) OnUpdate();
+            auto c=field.Camera(cam,GetWidth()/field.divisor,GetHeight()/field.divisor);
+            OnRender();
+            auto total=std::chrono::duration<double,std::milli>(clock::now()-begin).count();
+            out<<run<<","<<(run?c.cWidth:GetWidth())<<","<<(run?c.cHeight:GetHeight())<<","<<i<<","<<(run?field.ms:-1)<<","<<total<<","<<presentMs<<","<<c.cFrame<<","<<c.cFocal<<"\n";
+        }
+        out.flush();
+    }
+}
+
 void D3D12HelloTriangle::InitKerr() {
   try {
     m_kerr.Init(m_device.Get(), m_commandQueue.Get(), GetWidth(), GetHeight());
@@ -201,7 +269,7 @@ void D3D12HelloTriangle::InitKerr() {
   bool quit = false; int code = 0;
   for (int i = 1; i < argc; ++i) {
     std::wstring arg = argv[i];
-    if (arg == L"--kerr2" || arg == L"--kerr2-shots" || arg == L"--kerr2-capture") {
+    if (arg == L"--kerr2" || arg == L"--kerr2-shots" || arg == L"--kerr2-test" || arg == L"--kerr2-bench" || arg == L"--kerr2-capture") {
       quit=arg!=L"--kerr2";
       try {
         if(quit && i+1>=argc) throw std::runtime_error("Missing output directory");
@@ -212,7 +280,8 @@ void D3D12HelloTriangle::InitKerr() {
           EnterField();
           if(quit){
             std::wstring dir=argv[++i];
-            field.Shots(*m_camera,dir,i+1<argc?_wtoi(argv[i+1]):0);
+            if(arg==L"--kerr2-shots") field.Shots(*m_camera,dir,i+1<argc?_wtoi(argv[i+1]):0);
+            else CheckField(dir,arg==L"--kerr2-bench");
           }
         }
       } catch(const std::exception& e) {
@@ -794,8 +863,9 @@ void D3D12HelloTriangle::OnRender() {
   m_commandQueue->ExecuteCommandLists(_countof(ppCommandLists), ppCommandLists);
 
   }
-  // Present the frame.
+  auto presentStart=std::chrono::steady_clock::now();
   ThrowIfFailed(m_swapChain->Present(0, m_tearingSupported ? DXGI_PRESENT_ALLOW_TEARING : 0)); // uncapped: no VSync wait
+  presentMs=std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-presentStart).count();
 
   WaitForPreviousFrame();
 

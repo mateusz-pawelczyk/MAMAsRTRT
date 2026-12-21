@@ -63,6 +63,9 @@ int Win32Application::Run(DXSample *pSample, HINSTANCE hInstance,
 
   ShowWindow(m_hwnd, nCmdShow);
 
+  // Hidden benchmark windows receive no WM_PAINT on some drivers.
+  const bool scripted = wcsstr(GetCommandLineW(),L"--kerr-bench") ||
+                        wcsstr(GetCommandLineW(),L"--kerr-selftest");
   // Main sample loop.
   MSG msg = {};
   while (msg.message != WM_QUIT) {
@@ -70,6 +73,9 @@ int Win32Application::Run(DXSample *pSample, HINSTANCE hInstance,
     if (PeekMessage(&msg, NULL, 0, 0, PM_REMOVE)) {
       TranslateMessage(&msg);
       DispatchMessage(&msg);
+    } else if (scripted) {
+      pSample->OnUpdate();
+      pSample->OnRender();
     }
   }
 

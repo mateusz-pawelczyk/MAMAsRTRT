@@ -249,13 +249,12 @@ K2Surf K2PrimSurf(K2Prim pr)
 
 bool K2InsideTriangle(K2Prim pr, float3 y)
 {
-    float3 e0 = pr.p1 - pr.p0, e1 = pr.p2 - pr.p0, v = y - pr.p0;
-    float d00 = dot(e0, e0), d01 = dot(e0, e1), d11 = dot(e1, e1), d20 = dot(v, e0), d21 = dot(v, e1);
-    float den = d00 * d11 - d01 * d01;
-    float bv = (d11 * d20 - d01 * d21) / den;
-    float bw = (d00 * d21 - d01 * d20) / den;
-    const float eps = 1e-6f;   // closed edges: a hit on a shared edge is reported by both triangles
-    return bv >= -eps && bw >= -eps && bv + bw <= 1.0f + eps;
+    // Oriented edges avoid a nearly singular Gram determinant on thin
+    // triangles. Opposite orientations of shared edges evaluate symmetrically.
+    float3 a = pr.p0-y, b = pr.p1-y, c = pr.p2-y;
+    float3 n = cross(pr.p1-pr.p0,pr.p2-pr.p0);
+    float3 w = float3(dot(cross(a,b),n),dot(cross(b,c),n),dot(cross(c,a),n));
+    return all(w >= 0.0f);
 }
 
 // Candidate test of one primitive and, if the curved path crosses it before tBest, its earliest root.
@@ -279,6 +278,17 @@ void K2TestPrim(uint pi, float3 x0, float3 x1, float rho, K2Step st, K2Ray ray, 
     stats.candidates++;
     K2Surf S = K2PrimSurf(pr);
     float forced = (pi == ray.lastPrim) ? ray.lastSide : 0.0f;
+    // A coplanar neighbour can own the same contact (shared edge).
+    // Only condition its initial side, leaving subsequent crossings intact.
+    if (pr.kind == K2_PRIM_TRIANGLE && ray.lastPrim < cPrimCount && pi != ray.lastPrim) {
+        K2Prim old = gPrims[ray.lastPrim];
+        if (old.kind == K2_PRIM_TRIANGLE && old.obj == pr.obj) {
+            float3 n0 = K2PrimSurf(old).nrm;
+            float orient = dot(S.nrm,n0);
+            if (abs(orient) > .999999f && abs(dot(x0-S.c,S.nrm)) <= 5e-7f*(1+length(x0)))
+                forced = orient >= 0 ? ray.lastSide : -ray.lastSide;
+        }
+    }
     float start = 0.0f;
     // A quartic position can intersect the same plane four times. A missed
     // finite face at the first crossing says nothing about the later ones.
@@ -339,11 +349,15 @@ K2Hit K2TraceSegment(inout K2Ray ray, inout K2Stats stats)
         float slack = 4e-7f * (abs(D0) + abs(st.D1)) + 2.0f * cAtol + 1e-6f * (length(x0) + length(st.x1));
         float dTu = dT + slack;
         float Ll = max(L - slack, 0.0f);
-        float rho;
-        bool brute = (cFlags & 8u) != 0u || dTu < Ll;
-        if (dTu < Ll) { stats.unsafe++; rho = 0.0f; } // bypass every spatial filter
-        else rho = 0.5f * sqrt((dTu - Ll) * (dTu + Ll));
-        rho += slack;
+        // The polynomial tested by K2FirstRoot differs from the chord by
+        // t(1-t) [rc3 + t rc4 + t(1-t) rc5]. The linear term interpolates
+        // rc3 and rc3+rc4. Valid in glass and even if drift gives D<L.
+        float denseRadius = .25f * (max(length(st.rc3),length(st.rc3+st.rc4)) + .25f*length(st.rc5));
+        bool brute = (cFlags & 8u) != 0u;
+        if (dTu < Ll) stats.unsafe++;
+        float rho = denseRadius + slack + 4*cRtol*max(length(x0),length(st.x1));
+        if ((cFlags & 64u) && dTu >= Ll)
+            rho = .5f * sqrt((dTu - Ll) * (dTu + Ll)) + slack;
 
         float tBest = 2.0f;
         uint primBest = K2_NO_PRIM;

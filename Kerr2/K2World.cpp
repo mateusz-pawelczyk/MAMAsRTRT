@@ -63,7 +63,7 @@ K2Constants K2World::Camera(FPSCamera& cam,unsigned w,unsigned h){
     c.cRplus=1+sqrtf(1-c.cA*c.cA);
     c.cFrame=frame; c.cSeed=seed; c.cSpp=c.cAccumulate=1;
     c.cNodeCount=unsigned(nodes.size()); c.cPrimCount=unsigned(prims.size());
-    c.cMaxSteps=1024; c.cMaxBounce=48; c.cEscapeR=65536;
+    c.cMaxSteps=1024; c.cMaxBounce=126; c.cEscapeR=65536;
     c.cRtol=2e-6f; c.cAtol=2e-7f;
     c.cView=view; c.cTargetObj=pose==0?1001:pose==1?1002:1000;
     c.cExposure=1.5f; c.cFlags=(gravity?1:0)|4;
@@ -149,6 +149,16 @@ void K2World::Shots(FPSCamera& cam,const std::wstring& directory,int spp){
                     if(!frame)logPath(out,e);
                 }
                 bmp(dir/(name+".bmp"),640,360,pixels);
+                auto it=std::find(pixels.begin(),pixels.end(),0xffff00ffu);
+                if(it!=pixels.end()){
+                    auto c=Camera(cam,640,360);
+                    c.cFrame=n-1; c.cAccumulate=0;
+                    c.cInspectX=unsigned(it-pixels.begin())%640;
+                    c.cInspectY=unsigned(it-pixels.begin())/640;
+                    gpu.Render(c,nullptr,nullptr,&e);
+                    out<<"open "<<name<<" "<<std::count(pixels.begin(),pixels.end(),0xffff00ffu)<<" "<<c.cInspectX<<" "<<c.cInspectY<<std::endl;
+                    logPath(out,e);
+                }
                 out.flush();
             }
         }

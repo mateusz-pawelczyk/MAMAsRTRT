@@ -98,9 +98,10 @@ int main(int argc,char**argv) try {
             using namespace DirectX;
             XMStoreFloat3(&c.cFwd,XMLoadFloat3(&src.cFwd)*c.cFocal+XMLoadFloat3(&c.cRight)*u+XMLoadFloat3(&c.cUp)*v);
             c.cFocal=1;c.cMaxBounce=6;c.cSeed=67491+i;
-            for(unsigned f:{0u,16u}) trace(std::string(pose)+std::to_string(i),c,f);
+            for(unsigned f:{0u,16u,64u}) trace(std::string(pose)+std::to_string(i),c,f);
             if(i%60==0){ std::cout.flush();std::cerr<<pose<<i<<"\n"; }
         }
     }
     return 0;
 } catch(const std::exception&e){std::cerr<<e.what();return 5;}
+

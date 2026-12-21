@@ -63,7 +63,7 @@ void main(uint3 id : SV_DispatchThreadID)
     K2Ray ray = (K2Ray)0;
     ray.x = cEye;
     ray.n = test ? cFocal : 1;
-    if (cMode == 3) ray.n = K2Medium(cEye,K2_NO_PRIM,false);
+    if (cMode == 3 || cMode == 0) ray.n = K2Medium(cEye,K2_NO_PRIM,false);
     ray.p = K2CovectorFromLocal(d,ray.n,eye);
     ray.lastPrim = K2_NO_PRIM;
 
@@ -107,7 +107,7 @@ void main(uint3 id : SV_DispatchThreadID)
             color = source * beta * (g2*g2);
         }
         if (!test && !done && b >= 4) {
-            float survive = clamp(max(beta.r,max(beta.g,beta.b))*ray.n*ray.n,.05,.95);
+            float survive = clamp(max(beta.r,max(beta.g,beta.b))*ray.n*ray.n,.05,b>=12 ? .87 : .95);
             if (K2Rand(key,8*b+7) >= survive) done = true;
             else beta /= survive;
         }

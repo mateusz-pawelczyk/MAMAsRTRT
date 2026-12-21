@@ -108,6 +108,8 @@ private:
   KerrRenderer m_kerr;
   K2World field;
   void EnterField();
+  void CheckField(const std::wstring&,bool);
+  double presentMs=0;
   bool m_kerrAvailable = false;
   bool m_kerrMode = false;
   bool m_kerrToggleHeld = false;
