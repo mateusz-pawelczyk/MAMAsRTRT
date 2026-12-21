@@ -29,3 +29,6 @@ GitHub 669d6da, danach Infoleiste, F1, kritischer Fresnel-Diskriminant in FP64 u
 
 ## Abschließende Wiederholung
 README-Zwischenstand 6a41519. Danach die wiederholte TIR im flachen kugelförmigen Medium über die Erhaltung des tangentialen Impulses stabilisiert, 35/35 Zusatzfälle bestanden. Scratchbuffer auf COMMON umgestellt, Debug und GPU-Validierung jetzt 0 Fehler und 0 Warnungen. Endgültige Ausgaben lokal ../k2runs/verified und ../k2runs/audit-125021504, Ausgangsvergleich ../Baseline-124131/pre. Original nach 64 und 720 Frames bitgleich. Prüfergebnisse und Reproduktion in results/README.md. 208,63 ms GPU-Median bei nativer Berechnung. Für den nächsten Optimierungsschritt lohnt sich eine Aufteilung der langen Glaspfade in eigene Dispatches mit kompakten Arbeitslisten. Bei weiteren Änderungen zuerst gegen die archivierten Pfade und den CPU-Scan prüfen.
+
+## Flacher Metallvergleich
+Der ergänzte Test in Kerr2/audit/K2Energy.cpp misst die GGX-Streuung außerhalb des alten Fuzz-Kegels mit einem Absorber. Drei GPU-Mittelwerte innerhalb eines Standardfehlers der Quadratur, Exit 0. Renderer und Shader gegenüber 98ee933 unverändert. Messungen und Grenzen in results/README.md.

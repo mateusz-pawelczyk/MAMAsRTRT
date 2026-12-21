@@ -16,7 +16,7 @@ static K2Constants setup(std::vector<K2Prim> p) {
     std::vector<K2Node> nodes;
     K2Build(p,nodes);
     // 0 diffuse, 1 mirror, 2 glass, 3 absorber, 4 emitter, 5 glass n=1.2
-    gpu.Upload(p,nodes,{{{.6f,.2f,.4f},0},{{},5},{{},2,{},1.5f},{{},4},{{},3,{1,1,1}},{{},2,{},1.2f}});
+    gpu.Upload(p,nodes,{{{.6f,.2f,.4f},0},{{},5},{{},2,{},1.5f},{{},4},{{},3,{1,1,1}},{{},2,{},1.2f},{{.7f,.6f,.5f},1,{},1,.09f}});
     K2Constants c{};
     c.cWidth=c.cHeight=128;
     c.cMode=3;
@@ -67,6 +67,24 @@ int main() try {
     gpu.Init(d.Get(),q.Get());
     check("Lambert",setup({sphere(0,1,0)}),.75*.6);
     check("Mirror",setup({sphere(0,1,1)}),.75);
+    // Flat DXR comparison at normal incidence. The legacy distribution
+    // reflect(D,N) + fuzz * unitBall has sin(theta) <= .09. A black sphere
+    // subtending sin(theta)=.1 blocks every old reflection, including fuzz.
+    // GGX has a nonzero tail. Integrate the normal-incidence VNDF by midpoint
+    // quadrature in its uniform CDF coordinate u, including Smith masking.
+    double alpha=.09, tail=0;
+    constexpr int bins=1000000;
+    for(int k=0;k<bins;++k){
+        double u=(k+.5)/bins;
+        double cosH=sqrt((1-u)/(1-u+alpha*alpha*u));
+        double cosL=2*cosH*cosH-1;
+        if(cosL<=0 || cosL>=sqrt(.99)) continue;
+        double F=.7+.3*pow(1-cosH,5);
+        double G=2*cosL/(cosL+sqrt(cosL*cosL+alpha*alpha*(1-cosL*cosL)));
+        tail+=.75*F*G/bins;
+    }
+    printf("DXR fuzz=.09 cone sin=.1 analytic red=0, GGX alpha=.09 red=%.9g\n",tail);
+    check("MetalTail",setup({sphere(0,1,6),sphere(-6,.5f,3,2)}),tail);
     check("Glass",setup({sphere(0,1,2)}),.75);
     // At normal incidence the two antipodal interfaces are equivalent to a slab.
     check("Through",setup({sphere(0,1,2),sphere(-6,1,3,2),sphere(6,1,4,3)}),12./13.);

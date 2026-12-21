@@ -4,6 +4,10 @@ Lambert seed=7789001 N=16384 mean=0.450000018 SE=1.13769e-09 expected=0.45 open=
 Mirror seed=2039 N=16384 mean=0.75 SE=0 expected=0.75 open=0 ok
 Mirror seed=40961 N=16384 mean=0.75 SE=0 expected=0.75 open=0 ok
 Mirror seed=7789001 N=16384 mean=0.75 SE=0 expected=0.75 open=0 ok
+DXR fuzz=.09 cone sin=.1 analytic red=0, GGX alpha=.09 red=0.39580547
+MetalTail seed=2039 N=16384 mean=0.395751665 SE=0.0017625 expected=0.39580547 open=0 ok
+MetalTail seed=40961 N=16384 mean=0.396747007 SE=0.00175816 expected=0.39580547 open=0 ok
+MetalTail seed=7789001 N=16384 mean=0.395724876 SE=0.00176256 expected=0.39580547 open=0 ok
 Glass seed=2039 N=16384 mean=0.750002524 SE=2.40928e-06 expected=0.75 open=0 ok
 Glass seed=40961 N=16384 mean=0.750002524 SE=2.40928e-06 expected=0.75 open=0 ok
 Glass seed=7789001 N=16384 mean=0.750000115 SE=0 expected=0.75 open=0 ok

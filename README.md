@@ -82,7 +82,7 @@ Der Compute-Shader integriert die Hamilton-Gleichungen rückwärts in ausgehende
 
 Die 40 vorgegebenen GPU-Pfade mit 64 Ereignissen und beide Masken mit jeweils 518.400 Pixeln bestanden in Release, Debug und mit GPU-Validierung. Ein unabhängiger CPU-Scan ohne BVH bestätigte die Objekt-IDs von 2.631 Abschnitten aus 1.080 realen Startstrahlen. Diese Stichproben sind keine globale Fehlergarantie.
 
-Die Bilder oben zeigen 640 × 360 bei 64 Samples pro Pixel, die ID-Ansichten jeweils einen Strahl pro Pixel. Besonders an Glaskanten bleibt sichtbares Rauschen. Die optischen Modelle sind idealisiert. Eine exakte Entscheidung unmittelbar am Grenzwinkel ist durch die gerundeten Startdaten begrenzt. Das Leistungsziel von 60 FPS bei nativen 1920 × 1080 ist offen.
+Die Bilder oben zeigen 640 × 360 bei 64 Samples pro Pixel, die ID-Ansichten jeweils einen Strahl pro Pixel. Besonders an Glaskanten bleibt sichtbares Rauschen. Die optischen Modelle sind idealisiert. Eine exakte Entscheidung unmittelbar am Grenzwinkel ist durch die gerundeten Startdaten begrenzt. Auf der RTX 3070 dauerte ein Bild in Pose A im Median 16,49 ms bei intern 480 × 270 und 209,56 ms bei nativen 1920 × 1080. Das Ziel von 60 FPS bei nativen 1080p bleibt offen.
 
 ## Reproduzieren und prüfen
 

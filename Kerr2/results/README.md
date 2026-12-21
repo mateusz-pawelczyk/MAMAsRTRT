@@ -16,7 +16,7 @@ Alle hier als bestanden aufgeführten Programm- und Checker-Läufe endeten mit E
 | Geometrie | ja | 1.080 Starts, 2.631 Abschnitte, drei Posen, drei Spins, zwei FP64-Sweeps | keine abweichende ID | GPU-Einzelthread-Vollscan mit 21.205 Primitiven überschritt das Windows-Zeitlimit |
 | Grenzflächen | ja | [35 unabhängige Fälle](boundary.txt), [Energie](energy.txt) | ja | Startwerte auf FP32 gerundet |
 | Controller und Reset | ja | [1234](inputs.txt), [42](seed42.txt), [8675309](seed8675309.txt) | Start ohne Referenzordner, Kamera- und Moduswechsel, reproduzierbarer Reset | geskriptete Eingabehandler, kein manuelles Alt-Tab. Fenstergröße wie bisher fest |
-| DXR vor und nach | ja | 64 und 720 Frames, gleiche Hardware und Pose | RGBA bitgleich | separate Messung der alten Fuzz- gegen die GGX-Verteilung fehlt |
+| DXR vor und nach | ja | 64 und 720 Frames, gleiche Hardware und Pose | RGBA bitgleich | – |
 | Phase 1 | erhalten | [Checker](old.txt), alle Ansichten, [330 Testschritte](kerr-selftest.txt), [Benchmark](kerr-bench.txt) | 0 fehlerhafte Cachepixel | – |
 | Leistung | ja | [Rohdaten](times.csv) | reduzierte Auflösung interaktiv | 60 FPS bei nativen 1080p verfehlt |
 
@@ -34,6 +34,12 @@ Die linkshändige Kamera blickt entlang +Z, rechts ist +X und oben +Y. Die Abbil
 | C | [1000](../images/C-0-1.png) Eintritt 12,3955 → Austritt 47,6895 → Himmel | [1000](../images/C-2-1.png) Eintritt 12,3954 → Austritt 48,4701 → Boden 1003 bei 107,8050 |
 
 In B ändert sich der räumliche Kovektor nach der Reflexion von (−0,8131 / −0,5810 / −0,0374) bis zum zweiten Kontakt auf (−0,9178 / −0,4473 / −0,0249). In C verändert er sich im Glas von (−1,0756 / −1,0753 / 0,0821) auf (−1,0983 / −1,0907 / 0,0792). Die flachen Kontrollen zeigen jeweils konstanten Impuls im freien Abschnitt. Die großen D-Werte am unendlichen Himmel messen nur die Integration bis zur Fernschwelle 65.536, keine endliche Laufzeit aus dem Unendlichen.
+
+## Flacher Materialvergleich
+
+Die Originalszene verwendet 16 Samples pro Frame und Gamma 2. Der gemeinsame Pfad verwendet ein Sample, progressive HDR-Mittelung, Belichtungsfaktor 1,5, x/(1+x) und Gamma 2,2. Der Schalter G behält diese Einstellungen bei. Lambert mit normierter Summe aus Normale und gleichverteilter Einheitsrichtung im alten Shader und Cosinus-Sampling im neuen liefern dieselbe lokale Verteilung. Das ursprüngliche Glas nutzt Schlick, das neue die unpolarisierten Fresnel-Gleichungen und den Indexfaktor bei Transmission.
+
+Der [GPU-Materialtest](../audit/K2Energy.cpp) prüft Metall unabhängig von der Anzeige. Bei senkrechtem Einfall trifft ein Strahl bei x=−1 auf Metall. Ein schwarzer Absorber bei x=−6 mit Radius 0,5 deckt einen Kegel mit sin θ=0,1 um die ideale Reflexion ab. Der alte [DXR-Ausdruck](../../SphereHit.hlsl) addiert einen Vektor der Länge höchstens 0,09 zur Einheitsreflexion. Alle reflektierten Richtungen liegen deshalb im Kegel, der Rotwert ist analytisch null. GGX mit α=0,09 streut über diesen Kegel hinaus. Eine unabhängige Quadratur mit einer Million Intervallen ergibt 0,395805 für F0=0,7 und Himmelsrot 0,75. Der Produktionsshader liefert [0,395725 bis 0,396747](energy.txt) bei drei Seeds mit je 16.384 Pfaden und Standardfehlern um 0,00176.
 
 ## Numerik und Grenzen
 
