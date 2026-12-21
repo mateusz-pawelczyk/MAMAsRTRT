@@ -1,0 +1,18 @@
+40 cases, 64 events checked
+  base     R     max 1.2478281e-06 at mixed-2[2] (limit 0.0001)
+  base     dt    max 0.00011111882 at ring-near-shadow[0] (limit 0.005)
+  base     g     max 1.5570882e-07 at ring-inner-hit[0] (limit 0.0001)
+  base     n     max 0 at flat-nearest[0] (limit 1e-06)
+  base     pin   max 7.1880568e-05 at ring-near-shadow[0] (limit 0.0005)
+  base     pout  max 7.1880568e-05 at ring-near-shadow[0] (limit 0.0005)
+  base     x     max 4.1183623e-05 at ring-near-shadow[0] (limit 0.003)
+  critical R     max 0 at ring-higher[0] (limit 0.0001)
+  critical dt    max 0.00040288007 at ring-high-gap[0] (limit 0.04)
+  critical g     max 3.2810056e-06 at ring-higher[0] (limit 0.0005)
+  critical n     max 0 at ring-higher[0] (limit 1e-06)
+  critical pin   max 0.0001040566 at ring-high-gap[0] (limit 0.004)
+  critical pout  max 0.0001040566 at ring-high-gap[0] (limit 0.004)
+  critical x     max 0.0028589433 at ring-high-gap[0] (limit 0.04)
+flat  sky=517628 shadow=0 ball=772 errors=0/518400
+ring  sky=460280 shadow=44464 ball=13656 errors=0/518400
+PASS

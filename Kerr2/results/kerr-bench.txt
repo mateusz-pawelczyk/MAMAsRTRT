@@ -1,0 +1,9 @@
+Kerr benchmark, internal resolution 1920x1080, GPU timestamps (ms) per pass, CPU = frame interval
+warm-up 240 frames; sweep: inclination 74->30->74 deg, 0.25 deg/frame, full recompute (1 layer/frame)
+sweep: geodesic pass (GPU)         n= 600 median    4.379  p95    5.048  min    3.877  max    6.203
+sweep: shade pass (GPU, 1 layer)   n= 600 median    0.165  p95    0.207  min    0.155  max    0.419
+sweep: geodesic+shade (GPU)        n= 600 median    4.559  p95    5.223  min    4.048  max    6.385
+sweep: frame interval (CPU)        n= 600 median    5.206  p95    7.425  min    4.307  max   14.259
+cache fill: geodesic per layer     n=   5 median    4.162  p95    4.484  min    4.114  max    4.493
+animated spot: shade, 8 layers     n= 600 median    1.575  p95    2.205  min    1.558  max    2.677
+animated spot: frame interval      n= 600 median    2.063  p95    3.985  min    1.725  max    6.920

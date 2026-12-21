@@ -53,6 +53,8 @@ bool K2Scatter(inout K2Ray ray,K2Hit h,K2Field f,K2Mat mat,uint key,
                inout uint branches,inout float3 beta,out float R,out uint act)
 {
     R=0;
+    uint previousSphere=ray.flatSphere;
+    ray.flatSphere=0;
     ray.lastPrim=h.prim;
     float3 d = normalize(K2LocalFromCovector(h.p,ray.n,f));
     float3 N = normalize(K2LocalFromCoordGradient(h.grad,f));
@@ -66,7 +68,8 @@ bool K2Scatter(inout K2Ray ray,K2Hit h,K2Field f,K2Mat mat,uint key,
         bool tir;
         K2Prim surface = gPrims[h.prim];
         float radius = surface.kind == K2_PRIM_SPHERE ? surface.p1.x : 0;
-        R = K2Interface(h.p,h.grad,ray.n,next,f,radius,pr,pt,tir);
+        bool sameChord = previousSphere == h.prim+1 && ray.flatOutside == next;
+        R = K2Interface(h.p,h.grad,ray.n,next,f,radius,sameChord,ray.flatRad,pr,pt,tir);
         if (mirror) {
             R=1;
             act=77; // M
@@ -77,6 +80,10 @@ bool K2Scatter(inout K2Ray ray,K2Hit h,K2Field f,K2Mat mat,uint key,
             if (tir || refl) {
                 act = tir ? 73 : 82; // I, R
                 ray.p=pr;
+                if (cM==0 && radius>0 && !entering) {
+                    ray.flatSphere=h.prim+1;
+                    ray.flatOutside=next;
+                }
             } else {
                 act=84; // T
                 float eta=ray.n/next;

@@ -1,6 +1,7 @@
 from pathlib import Path
 import math, json, shutil, subprocess, tempfile
 repo=Path(__file__).resolve().parents[2]
+(repo.parent/'k2runs').mkdir(exist_ok=True)
 work=Path(tempfile.mkdtemp(dir=repo.parent/'k2runs', prefix='independent_'))
 (work/'Kerr2').mkdir()
 for p in (repo/'Kerr2').glob('*.hlsl*'): shutil.copy(p,work/'Kerr2')
@@ -33,11 +34,9 @@ for i,r in enumerate(json.loads((work/'output/paths.json').read_text())):
     elif i<14:
         assert actions==('TTTH' if i==10 else 'TTTTH'),r
         assert abs(es[-1]['dt']-74)<1e-4,r
-    elif i!=24:
-        assert actions==('TH' if i<24 else 'IIIIII'),r
     else:
-        print('Boundary diagnostic only: y=2/3',actions)
-        continue
+        # float32(2/3) is slightly above the exact critical impact parameter.
+        assert actions==('TH' if i<24 else 'IIIIII'),r
     assert all(e['dt']<b['dt'] for e,b in zip(es,es[1:])),r
 assert i==34
-print('34 passed, one critical diagnostic')
+print('35 passed')

@@ -143,7 +143,7 @@ float3 K2LocalFromCoordGradient(float3 m, K2Field f)
 //   reflection: p' = p - 2 q N;  transmission: q' = sgn(q) sqrt(q^2 + (n2^2 - n1^2)/A),  p' = p + (q' - q) N
 // Returns the unpolarised Fresnel power reflectance R (1 for total internal reflection) and
 // writes both candidate covectors. tir = true if the radicand is negative.
-float K2Interface(float3 p, float3 m, float n1, float n2, K2Field f, float sphereRadius,
+float K2Interface(float3 p, float3 m, float n1, float n2, K2Field f, float sphereRadius, bool conserved, inout float previousRad,
                   out float3 pRefl, out float3 pTrans, out bool tir)
 {
     float lm = dot(f.l, m);
@@ -155,6 +155,7 @@ float K2Interface(float3 p, float3 m, float n1, float n2, K2Field f, float spher
     // Keep pRefl available for the ideal mirror, even at grazing incidence.
     if (n1 == n2) {
         tir = false;
+        previousRad = q*q;
         pTrans = p;
         return 0.0f;
     }
@@ -181,6 +182,8 @@ float K2Interface(float3 p, float3 m, float n1, float n2, K2Field f, float spher
             rad = (float)(qraw*qraw*A+(j*j-i*i)*den)/(float)(A*den);
         }
     }
+    if (conserved) rad = previousRad;
+    previousRad = rad;
     tir = rad < 0.0f;
     if (tir) {
         pTrans = pRefl;

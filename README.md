@@ -41,7 +41,7 @@ Die Pfade lassen sich mit **I** in `k2-inspect.txt` nachlesen. Für den Pixel in
 
 ### Seitenschritt
 
-Drei parallele Blickrichtungen mit je 0,495 Welteinheiten Abstand. Die kleine grüne Kugel verdeckt jeweils einen anderen Teil des Bildes von Objekt 1001.
+Drei parallele Blickrichtungen mit je 0,495 Welteinheiten Abstand. Die kleine Vordergrundkugel verdeckt jeweils einen anderen Teil des Bildes von Objekt 1001.
 
 | Links | Mitte | Rechts |
 | --- | --- | --- |
@@ -78,6 +78,8 @@ Der Compute-Shader integriert die Hamilton-Gleichungen rückwärts in ausgehende
 
 ## Prüfstand und Grenzen
 
+[Messwerte, Rohfehler und Testprotokolle](Kerr2/results/README.md)
+
 Die 40 vorgegebenen GPU-Pfade mit 64 Ereignissen und beide Masken mit jeweils 518.400 Pixeln bestanden in Release, Debug und mit GPU-Validierung. Ein unabhängiger CPU-Scan ohne BVH bestätigte die Objekt-IDs von 2.631 Abschnitten aus 1.080 realen Startstrahlen. Diese Stichproben sind keine globale Fehlergarantie.
 
 Die Bilder oben zeigen 640 × 360 bei 64 Samples pro Pixel, die ID-Ansichten jeweils einen Strahl pro Pixel. Besonders an Glaskanten bleibt sichtbares Rauschen. Die optischen Modelle sind idealisiert. Eine exakte Entscheidung unmittelbar am Grenzwinkel ist durch die gerundeten Startdaten begrenzt. Das Leistungsziel von 60 FPS bei nativen 1920 × 1080 ist offen.
@@ -104,4 +106,3 @@ Invoke-KerrRun "--kerr2-shots $out/bilder 64"
 Ohne Samplezahl liefert `--kerr2-shots` einen schnellen Vergleich der ersten Treffer. Mit Samplezahl entstehen Ansichten A bis C und drei seitlich versetzte Bilder D bis F. Im Dateinamen bezeichnet die mittlere Zahl flach (0), Schwarzschild (1) oder Kerr (2). Die letzte Zahl steht für Licht (0), Objekt-ID (1) oder Trefferfarbe (2). `--kerr2-bench <Ordner>` protokolliert Zeitmessungen separat.
 
 Weitere Details stehen im [Prüfprotokoll](Kerr2/FORTSCHRITT.md), in den [unabhängigen Pfadtests](Kerr2/audit/README.md), den [Grenzfällen](Kerr2/independent/README.md) und im [physikalischen Vertrag](Kerr-Phase2/Kerr-Phase2/PHYSIK.md). Die eingefrorenen [Abnahmekriterien](Kerr-Phase2/Kerr-Phase2/PRUEFUNG.md) bleiben maßgeblich.
-

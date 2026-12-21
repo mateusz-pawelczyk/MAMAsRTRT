@@ -67,6 +67,7 @@ def ref(c,e):
     return [int(kind!=e['id']),err(e['x'],y[:3]),err(e['pin'],y[3:6]),abs(e['dt']-y[-1]),err(z,y0)]+[rel(i,j) for i,j in zip(invariant(e['x'],e['pin'],a),inv)]
 def f(v):return struct.unpack('f',struct.pack('f',v))[0]
 repo=Path(__file__).resolve().parents[2]
+(repo.parent/'k2runs').mkdir(exist_ok=True)
 work=Path(tempfile.mkdtemp(dir=repo.parent/'k2runs', prefix='independent_'))
 (work/'Kerr2').mkdir()
 for p in (repo/'Kerr2').glob('*.hlsl*'): shutil.copy(p,work/'Kerr2')

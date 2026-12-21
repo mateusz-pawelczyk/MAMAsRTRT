@@ -1,0 +1,37 @@
+max normalized H,Lz,Carter [0.00014987 0.00218404 0.00288573] p99 [1.70204797e-05 4.35045789e-04 5.96613099e-04] segments 2631 actions Counter({'H': 1013, 'D': 788, 'T': 559, 'M': 173, 'R': 70, 'I': 28})
+different paths 0 []
+scale 0.021 paths 2631 steps 351733 primitive sweeps 7458498265 failures 0
+scale 0.0105 paths 2631 steps 700486 primitive sweeps 14853805630 failures 0
+endpoint 0 1 H 0
+endpoint 8 1 H 0
+endpoint 24 1 H 0
+equal 0 1 T 0
+equal 8 1 T 0
+equal 24 1 T 0
+tir-2 0 1 T 0.983905017
+tir-2 8 1 T 0.983905017
+tir-2 24 1 T 0.983905017
+tir-1 0 1 T 0.988631666
+tir-1 8 1 T 0.988631666
+tir-1 24 1 T 0.988631666
+tir0 0 1 T 0.997994959
+tir0 8 1 T 0.997994959
+tir0 24 1 T 0.997994959
+tir1 0 1 I 1
+tir1 8 1 I 1
+tir1 24 1 I 1
+tir2 0 1 I 1
+tir2 8 1 I 1
+tir2 24 1 I 1
+twoplane 0 1 H 0
+twoplane 8 1 H 0
+twoplane 24 1 H 0
+arc 0 1 H 0
+arc 8 1 H 0
+arc 24 1 H 0
+chord 0 3 H 0
+chord 8 3 H 0
+chord 24 3 H 0
+max normalized H,Lz,Carter [2.01290024e-07 2.67932491e-06 1.49125400e-06] p99 [1.87468050e-07 1.56362276e-06 1.23198111e-06] segments 60 actions Counter({'H': 60})
+60 fresh max x,p,dt,back [5.92684371e-05 2.26469234e-05 2.43903228e-05 5.88867843e-10]
+different paths 0 []

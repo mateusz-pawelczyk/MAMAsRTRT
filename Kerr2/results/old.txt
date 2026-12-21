@@ -1,0 +1,9 @@
+s0: shadow=44464, unresolved=0, invalid=0, mask_mismatch=0/518400
+s94: shadow=41588, unresolved=0, invalid=0, mask_mismatch=0/518400
+disk: shadow=15815, unresolved=0, invalid=0
+disk: class matches 36/36, common disk hits 27/27
+  abs(r error) median 1.21152e-06, max 1.11383e-05 at (485,387), limit 0.003
+  abs(phi error) median 1.88477e-07, max 3.2192e-06 at (419,255), limit 0.003
+  abs(g error) median 4.92781e-08, max 4.29588e-07 at (585,300), limit 0.0001
+  abs(dt error) median 6.02656e-06, max 4.70927e-05 at (470,330), limit 0.003
+PASS

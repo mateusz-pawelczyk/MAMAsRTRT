@@ -46,7 +46,7 @@ for (name,f),entries in rows.items():
     if not name.startswith('fresh'):
         fine=rows[name,16]
         sig=lambda r:(r['id'],r['act'],r['kind'])
-        if (name,64) in rows and list(map(sig,rows[name,64]))!=list(map(sig,entries)):print('HULL MISMATCH',name)
+        assert list(map(sig,rows[name,64]))==list(map(sig,entries)),('HULL MISMATCH',name)
         if list(map(sig,fine))!=list(map(sig,entries)):diff.append((name,list(map(sig,entries)),list(map(sig,fine))))
     for row in entries:
         actions[row['act']]+=1
@@ -71,5 +71,4 @@ for (name,f),entries in rows.items():
 print('max normalized H,Lz,Carter',np.max(res,axis=0),'p99',np.percentile(res,99,axis=0),'segments',len(res),'actions',actions)
 if errors:print('60 fresh max x,p,dt,back',np.max(errors,axis=0))
 print('different paths',len(diff),diff[:10])
-
-
+assert not diff and np.isfinite(res).all()

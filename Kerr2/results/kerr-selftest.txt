@@ -1,0 +1,5 @@
+steps executed: 330
+kerr mode at end: 1
+pose at end: a=0.940000 incl=74.000000 (reference 0.94 / 74)
+layers: 8
+cache layer 0 vs forced recompute (a=0.9400 incl=74.000 disk=1, 1920x1080): 0 mismatching pixels

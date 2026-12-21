@@ -229,10 +229,26 @@ void D3D12HelloTriangle::CheckField(const std::wstring& directory,bool bench){
     }
     using clock=std::chrono::steady_clock;
     out<<"run,width,height,sample,gpu_ms,total_ms,present_ms,frame,focal\n";
+    D3D12_QUERY_HEAP_DESC query{D3D12_QUERY_HEAP_TYPE_TIMESTAMP,2,0};
+    ThrowIfFailed(m_device->CreateQueryHeap(&query,IID_PPV_ARGS(&dxrTimes)));
+    auto heap=CD3DX12_HEAP_PROPERTIES(D3D12_HEAP_TYPE_READBACK);
+    UINT pitch=(4*GetWidth()+255)&~255u;
+    auto buffer=CD3DX12_RESOURCE_DESC::Buffer(512+UINT64(pitch)*GetHeight());
+    ThrowIfFailed(m_device->CreateCommittedResource(&heap,D3D12_HEAP_FLAG_NONE,&buffer,
+        D3D12_RESOURCE_STATE_COPY_DEST,nullptr,IID_PPV_ARGS(&dxrReadback)));
+    UINT64 frequency;
+    ThrowIfFailed(m_commandQueue->GetTimestampFrequency(&frequency));
     for(int run=0;run<=7;++run){
         field.active=run!=0;
         field.gravity=run!=1;
-        field.Pose(cam,run==3?1:run==4?2:0);
+        if(run==0){
+            cam.AvoidHole({},0);
+            cam.Preview(-1.5f,-1.5f,0,.9f-tanf(XMConvertToRadians(3.f))*sqrtf(4.5f),0);
+            cam.OnKeyDown('R'); cam.OnKeyUp('R');
+        } else {
+            cam.AvoidHole({field.center.x,field.center.y,field.center.z},3.1f*field.scale);
+            field.Pose(cam,run==3?1:run==4?2:0);
+        }
         field.divisor=run==7?1:4;
         m_frameBuffer.frameIndex=0;
         m_frameBuffer.cameraMoved=true;
@@ -246,13 +262,28 @@ void D3D12HelloTriangle::CheckField(const std::wstring& directory,bool bench){
                 tick(.016f);
             }
             if(run==6) field.frame=0;
+            saveDxr=run==0 && (i+warm==63 || i+warm==719);
             if(run==0) OnUpdate();
             auto c=field.Camera(cam,GetWidth()/field.divisor,GetHeight()/field.divisor);
             OnRender();
             auto total=std::chrono::duration<double,std::milli>(clock::now()-begin).count();
-            out<<run<<","<<(run?c.cWidth:GetWidth())<<","<<(run?c.cHeight:GetHeight())<<","<<i<<","<<(run?field.ms:-1)<<","<<total<<","<<presentMs<<","<<c.cFrame<<","<<c.cFocal<<"\n";
+            if(run==0){
+                void* ptr;
+                ThrowIfFailed(dxrReadback->Map(0,nullptr,&ptr));
+                auto times=static_cast<UINT64*>(ptr);
+                field.ms=1000.*double(times[1]-times[0])/frequency;
+                if(saveDxr){
+                    std::ofstream rgba(directory+(i+warm==63?L"/64.rgba":L"/720.rgba"),std::ios::binary);
+                    for(UINT y=0;y<GetHeight();++y)
+                        rgba.write(static_cast<char*>(ptr)+512+size_t(pitch)*y,4*GetWidth());
+                }
+                dxrReadback->Unmap(0,nullptr);
+            }
+            out<<run<<","<<(run?c.cWidth:GetWidth())<<","<<(run?c.cHeight:GetHeight())<<","<<i<<","<<field.ms<<","<<total<<","<<presentMs<<","<<c.cFrame<<","<<(run?c.cFocal:c.cFocal*field.divisor)<<"\n";
         }
         out.flush();
+        if(run==0){dxrTimes.Reset();dxrReadback.Reset();}
+
     }
 }
 
@@ -980,6 +1011,7 @@ void D3D12HelloTriangle::PopulateCommandList() {
       m_commandList->Reset(m_commandAllocator.Get(), m_pipelineState.Get()));
 
   // Set necessary state.
+  if(dxrTimes) m_commandList->EndQuery(dxrTimes.Get(),D3D12_QUERY_TYPE_TIMESTAMP,0);
   m_commandList->SetGraphicsRootSignature(m_rootSignature.Get());
   m_commandList->RSSetViewports(1, &m_viewport);
   m_commandList->RSSetScissorRects(1, &m_scissorRect);
@@ -1092,6 +1124,20 @@ void D3D12HelloTriangle::PopulateCommandList() {
     m_commandList->ResourceBarrier(1, &transition);
   }
 
+  if(dxrTimes){
+    m_commandList->EndQuery(dxrTimes.Get(),D3D12_QUERY_TYPE_TIMESTAMP,1);
+    m_commandList->ResolveQueryData(dxrTimes.Get(),D3D12_QUERY_TYPE_TIMESTAMP,0,2,dxrReadback.Get(),0);
+    if(saveDxr){
+      auto t=m_renderTargets[m_frameIndex].Get();
+      D3D12_RESOURCE_BARRIER barrier=CD3DX12_RESOURCE_BARRIER::Transition(t,D3D12_RESOURCE_STATE_RENDER_TARGET,D3D12_RESOURCE_STATE_COPY_SOURCE);
+      m_commandList->ResourceBarrier(1,&barrier);
+      D3D12_PLACED_SUBRESOURCE_FOOTPRINT fp{512,{DXGI_FORMAT_R8G8B8A8_UNORM,GetWidth(),GetHeight(),1,(4*GetWidth()+255)&~255u}};
+      CD3DX12_TEXTURE_COPY_LOCATION to(dxrReadback.Get(),fp),from(t,0u);
+      m_commandList->CopyTextureRegion(&to,0,0,0,&from,nullptr);
+      std::swap(barrier.Transition.StateBefore,barrier.Transition.StateAfter);
+      m_commandList->ResourceBarrier(1,&barrier);
+    }
+  }
   // Indicate that the back buffer will now be used to present.
   m_commandList->ResourceBarrier(1, &CD3DX12_RESOURCE_BARRIER::Transition(
                                         m_renderTargets[m_frameIndex].Get(),
@@ -1300,7 +1346,7 @@ void D3D12HelloTriangle::CreateTopLevelAS(
     // GPU, those can be allocated on the default heap
     m_topLevelASBuffers.pScratch = nv_helpers_dx12::CreateBuffer(
         m_device.Get(), scratchSize, D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS,
-        D3D12_RESOURCE_STATE_UNORDERED_ACCESS,
+        D3D12_RESOURCE_STATE_COMMON,
         nv_helpers_dx12::kDefaultHeapProps);
     m_topLevelASBuffers.pResult = nv_helpers_dx12::CreateBuffer(
         m_device.Get(), resultSize, D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS,

@@ -1,0 +1,29 @@
+Lambert seed=2039 N=16384 mean=0.450000018 SE=1.13769e-09 expected=0.45 open=0 ok
+Lambert seed=40961 N=16384 mean=0.450000018 SE=1.13769e-09 expected=0.45 open=0 ok
+Lambert seed=7789001 N=16384 mean=0.450000018 SE=1.13769e-09 expected=0.45 open=0 ok
+Mirror seed=2039 N=16384 mean=0.75 SE=0 expected=0.75 open=0 ok
+Mirror seed=40961 N=16384 mean=0.75 SE=0 expected=0.75 open=0 ok
+Mirror seed=7789001 N=16384 mean=0.75 SE=0 expected=0.75 open=0 ok
+Glass seed=2039 N=16384 mean=0.750002524 SE=2.40928e-06 expected=0.75 open=0 ok
+Glass seed=40961 N=16384 mean=0.750002524 SE=2.40928e-06 expected=0.75 open=0 ok
+Glass seed=7789001 N=16384 mean=0.750000115 SE=0 expected=0.75 open=0 ok
+Through seed=2039 N=16384 mean=0.923706165 SE=0.00207403 expected=0.923076923 open=0 ok
+Through seed=40961 N=16384 mean=0.925964466 SE=0.0020456 expected=0.923076923 open=0 ok
+Through seed=7789001 N=16384 mean=0.928527943 SE=0.00201265 expected=0.923076923 open=0 ok
+Inside seed=2039 N=16384 mean=1.6875 SE=0 expected=1.6875 open=0 ok
+Inside seed=40961 N=16384 mean=1.6875 SE=0 expected=1.6875 open=0 ok
+Inside seed=7789001 N=16384 mean=1.6875 SE=0 expected=1.6875 open=0 ok
+Redshift seed=2039 N=16384 mean=0.694444537 SE=3.53787e-09 expected=0.694444444 open=0 ok
+Redshift seed=40961 N=16384 mean=0.694444537 SE=3.53787e-09 expected=0.694444444 open=0 ok
+Redshift seed=7789001 N=16384 mean=0.694444537 SE=3.53787e-09 expected=0.694444444 open=0 ok
+g=0.912870944 expected=0.912870929 ok
+Entry y=0 R=0.0400000028 TT=0.921599984 ok
+Entry y=0.99000001 R=0.459312946 TT=0.292344093 ok
+Entry y=0.999989986 R=0.974328995 TT=0.000666012987 ok
+Critical y=0.666656673 action=T R=0.968740165 ok
+Reciprocal px=-1.5 py=-3.09944153e-06 ok
+Critical y=0.6666767 action=I R=1 ok
+Overlap x=-1 n=1.5 ok
+Overlap x=-5.9604645e-08 n=1.2 ok
+Overlap x=1 n=1.2 ok
+Overlap x=2 n=1 ok

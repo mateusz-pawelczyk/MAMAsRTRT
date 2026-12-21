@@ -29,6 +29,10 @@ struct K2Ray
     float  D;        // accumulated KS time delay
     float  n;        // refractive index of the current medium
     uint   lastPrim; // primitive of the previous event (its contact is suppressed at lambda ~ 0)
+    // A flat spherical billiard conserves tangential momentum at every
+    // reflection. Store its critical discriminant across consecutive chords.
+    uint flatSphere;
+    float flatOutside, flatRad;
     float  lastSide; // +1: leaving it towards F > 0, -1: towards F < 0
 };
 

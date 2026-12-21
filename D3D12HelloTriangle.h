@@ -110,6 +110,9 @@ private:
   void EnterField();
   void CheckField(const std::wstring&,bool);
   double presentMs=0;
+  ComPtr<ID3D12QueryHeap> dxrTimes;
+  ComPtr<ID3D12Resource> dxrReadback;
+  bool saveDxr=false;
   bool m_kerrAvailable = false;
   bool m_kerrMode = false;
   bool m_kerrToggleHeld = false;

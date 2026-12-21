@@ -3,38 +3,17 @@
 Auftrag: `Kerr-Phase2/Kerr-Phase2/AUFTRAG.md` (das ZIP wurde eine Ebene tiefer entpackt als im README beschrieben;
 die Prüfbefehle laufen deshalb mit `.\Kerr-Phase2\Kerr-Phase2\...`).
 
-## Stand
+## Aktueller Stand
 
-| Meilenstein | Status |
-|---|---|
-| Auftrag, PHYSIK, PRUEFUNG, QUELLEN gelesen | erledigt |
-| Unabhängiger Physikprüfer, unabhängiger GPU-/Schnittprüfer | gestartet |
-| Architekturentscheidung | siehe unten |
-| Kern: KS-Hamilton-Integrator, Kandidatensuche, Ereignisse | in Arbeit |
-| GPU-Export `--kerr2-capture`, check_gpu.py | offen |
-| Gemeinsame Szene, A/B, Vorführposen | offen |
-| Materialien, Glas, Beleuchtung | offen |
-| Messungen, Gegenprüfer, Bericht | offen |
+[README und Bedienung](../README.md) · [Prüfbericht und Messdaten](results/README.md) · [Kritische Gegenproben](independent/README.md)
 
-## Architekturentscheidung (Entwurf)
+Release und Debug gebaut, integrierte GPU-Prüfung mit und ohne GPU-Validierung grün. ID-Diagnose und beleuchtete Posen A/B/C sowie Seitenschritte D/E/F sind reproduzierbar. Die nachfolgenden Notizen halten den Verlauf einschließlich inzwischen behobener Probleme fest. Das native Leistungsziel bleibt offen.
 
-- Eigener Compute-Pfad (`Kerr2/`), unabhängig von der DXR-Pipeline, die unverändert bleibt.
-- Szene: die echten CPU-Szenendaten (Kugelinstanzen, Bodendreiecke, blaues Kugelnetz, Materialien) werden in
-  KS-Koordinaten X = U (W − B)/s übertragen; CPU-BVH (Kugeln und Dreiecke) als Strukturpuffer.
-- Bahn: adaptiver Dormand–Prince 5(4) auf dem Hamiltonian aus PHYSIK.md §3 (Vakuum und Gordon-Glas), FP32,
-  dichte Ausgabe 4. Ordnung für die Schnittsuche.
-- Kandidaten: pro akzeptiertem Schritt Ellipsoid-Schranke ρ = ½√(ΔT² − L²) (PHYSIK §6), BVH-Knoten gegen die um ρ
-  erweiterte Sehne. Exakter Schnitt auf der dichten Ausgabe (Vorzeichenwechsel und innere Minima), danach
-  Nachintegration bis zum Ereignis.
-- Prüfpfade: dieselben Funktionen; der Host lädt je Testfall dessen Objektliste und Startstrahl.
+## Architektur
 
-## Befehle
-
-Build (PowerShell im Repo-Ordner): siehe `Kerr/README_Kerr.md` (MSBuild amd64, `/t:Rebuild`).
-
-## Nächster Schritt
-
-Kern-Shader schreiben, Prüfkernel, `--kerr2-capture`, check_gpu.py.
+- Gemeinsame CPU-Instanzen und Material-IDs, eigenes DX12-Compute-Backend, mediangeteilter BVH über sortierte Primitive. Beide alten Pfade bleiben separat erreichbar.
+- Ausgehende kartesische KS-Koordinaten und Dormand–Prince 5(4) mit dichter Ausgabe vierter Ordnung. Die schnelle Hülle begrenzt die Abweichung des tatsächlich geschnittenen Polynoms von der Sehne. Flag 64 reaktiviert die KS-Zeithülle zum Vergleich.
+- Grenzflächen im örtlichen Ruhesystem, FP64 für die kritische Diskriminante, kompensiertes Roulette und progressive HDR-Mittelung. Keine zeitliche Wiederverwendung bei Bewegung.
 
 ## Übernahme 21.12.2026
 Branch fix/rng-and-glass, lokale Änderungen gesichert unter ../vor-k2-20261221123143 (Patch, bin und Kerr-Ordner). RTX 3070, Treiber 621.47. CPU-Referenz und Checker-Selbsttest Exit 0. Vorhandene Architektur bleibt, K2Trace korrigiert u.a. Endpunkt- und Ebenendurchgänge. DXR hat 1003 skalierte Einheitskugeln, Boden ID 1003 und blaues Netz ID 1004. J wechselt künftig ins Feld. Als Nächstes GPU-Build und echter Vergleich über --kerr2-shots.
@@ -47,3 +26,6 @@ Branch codex/kerr-phase2, GitHub-Zwischenstand 3cae3d8. Spätere Änderungen lok
 
 ## Spielbuild und README
 GitHub 669d6da, danach Infoleiste, F1, kritischer Fresnel-Diskriminant in FP64 und reproduzierbare DXC-Auslieferung. Frisches git-Archiv in ../k2runs/clean mit MSBuild x64 Release gebaut, Exit 0. Laufzeitordner ohne Referenzen, --kerr2-test mit Seeds 1234/42/8675309 je Exit 0. ../k2runs/final enthält 64-spp-Aufnahmen (kein offener Pixel in den gespeicherten Endbildern), integrierten Release-, Debug- und GPU-Validierungsvergleich 40/64 und beide Masken, Phase-1-Checker und 330 Schritte Selbsttest, Energieaudit, Benchmarks. Alle Exit 0. D3D12 je eine Warnung 1328 für alten Scratchbuffer, kein Fehler. Restfall: y=2/3 führt im flachen Glas nach mehreren internen Reflexionen zu einem Klassifikationswechsel. Nächster Schritt ist der Erhalt des Stoßparameters.
+
+## Abschließende Wiederholung
+README-Zwischenstand 6a41519. Danach die wiederholte TIR im flachen kugelförmigen Medium über die Erhaltung des tangentialen Impulses stabilisiert, 35/35 Zusatzfälle bestanden. Scratchbuffer auf COMMON umgestellt, Debug und GPU-Validierung jetzt 0 Fehler und 0 Warnungen. Endgültige Ausgaben lokal ../k2runs/verified und ../k2runs/audit-125021504, Ausgangsvergleich ../Baseline-124131/pre. Original nach 64 und 720 Frames bitgleich. Prüfergebnisse und Reproduktion in results/README.md. 208,63 ms GPU-Median bei nativer Berechnung. Für den nächsten Optimierungsschritt lohnt sich eine Aufteilung der langen Glaspfade in eigene Dispatches mit kompakten Arbeitslisten. Bei weiteren Änderungen zuerst gegen die archivierten Pfade und den CPU-Scan prüfen.
