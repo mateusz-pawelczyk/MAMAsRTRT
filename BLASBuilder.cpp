@@ -88,7 +88,7 @@ std::vector<ComPtr<ID3D12Resource>> BLASBuilder::BuildBLAS(ComPtr<ID3D12Graphics
 			D3D12_RESOURCE_STATE_RAYTRACING_ACCELERATION_STRUCTURE,
 			kDefaultHeapProps);
 
-		m_geometry[i]->buildFlags = D3D12_RAYTRACING_ACCELERATION_STRUCTURE_BUILD_FLAG_NONE;
+		m_geometry[i]->buildFlags = D3D12_RAYTRACING_ACCELERATION_STRUCTURE_BUILD_FLAG_PREFER_FAST_TRACE;
 
 		// Build the acceleration structure. Note that this call integrates a barrier
 		// on the generated AS, so that it can be used to compute a top-level AS right
@@ -128,7 +128,7 @@ void BLASBuilder::ComputeASBufferSizes(
 	prebuildDesc.pGeometryDescs = descs.data();
 	prebuildDesc.Flags = allowUpdate
 		? D3D12_RAYTRACING_ACCELERATION_STRUCTURE_BUILD_FLAG_ALLOW_UPDATE
-		: D3D12_RAYTRACING_ACCELERATION_STRUCTURE_BUILD_FLAG_NONE;
+		: D3D12_RAYTRACING_ACCELERATION_STRUCTURE_BUILD_FLAG_PREFER_FAST_TRACE;
 
 	// This structure is used to hold the sizes of the required scratch memory and
 	// resulting AS

@@ -15,6 +15,10 @@
 
 HWND Win32Application::m_hwnd = nullptr;
 
+// Set once real raw mouse input arrives; from then on WM_MOUSEMOVE is only
+// used to keep the hidden cursor centered, not for looking around.
+static bool s_rawMouseActive = false;
+
 int Win32Application::Run(DXSample *pSample, HINSTANCE hInstance,
                           int nCmdShow) {
   // Parse the command line parameters
@@ -45,6 +49,13 @@ int Win32Application::Run(DXSample *pSample, HINSTANCE hInstance,
                         nullptr, // We have no parent window.
                         nullptr, // We aren't using menus.
                         hInstance, pSample);
+
+  // Raw mouse input: unaccelerated, sub-pixel precise counts for looking around
+  RAWINPUTDEVICE mouse = {};
+  mouse.usUsagePage = 0x01; // generic desktop
+  mouse.usUsage = 0x02;     // mouse
+  mouse.hwndTarget = m_hwnd;
+  RegisterRawInputDevices(&mouse, 1, sizeof(mouse));
 
   // Initialize the sample. OnInit is defined in each child-implementation of
   // DXSample.
@@ -91,6 +102,33 @@ LRESULT CALLBACK Win32Application::WindowProc(HWND hWnd, UINT message,
     if (static_cast<UINT8>(wParam) == VK_ESCAPE)
       PostQuitMessage(0);
     return 0;
+  case WM_INPUT:
+    if (pSample && GetForegroundWindow() == hWnd) {
+      RAWINPUT raw = {};
+      UINT size = sizeof(raw);
+      if (GetRawInputData(reinterpret_cast<HRAWINPUT>(lParam), RID_INPUT, &raw, &size,
+                          sizeof(RAWINPUTHEADER)) != static_cast<UINT>(-1) &&
+          raw.header.dwType == RIM_TYPEMOUSE &&
+          !(raw.data.mouse.usFlags & MOUSE_MOVE_ABSOLUTE)) {
+        LONG dx = raw.data.mouse.lLastX, dy = raw.data.mouse.lLastY;
+        if (dx != 0 || dy != 0) {
+          s_rawMouseActive = true;
+          pSample->OnMouseMove(static_cast<int>(dx), static_cast<int>(-dy));
+        }
+      }
+    }
+    break; // DefWindowProc must see WM_INPUT for cleanup
+
+  case WM_MOUSEWHEEL:
+    if (pSample)
+      pSample->OnMouseWheel(GET_WHEEL_DELTA_WPARAM(wParam));
+    return 0;
+
+  case WM_KILLFOCUS:
+    if (pSample)
+      pSample->OnFocusLost();
+    break;
+
   case WM_KEYUP:
     if (pSample) {
       pSample->OnKeyUp(static_cast<UINT8>(wParam));
@@ -114,7 +152,7 @@ LRESULT CALLBACK Win32Application::WindowProc(HWND hWnd, UINT message,
     }
     return 0;
   case WM_MOUSEMOVE:
-    if (pSample) {
+    if (pSample && GetForegroundWindow() == hWnd) {
       
 	  POINT pt;
 	  RECT clientRect;
@@ -135,7 +173,8 @@ LRESULT CALLBACK Win32Application::WindowProc(HWND hWnd, UINT message,
 	  ClientToScreen(hWnd, &pt);
 	  SetCursorPos(pt.x, pt.y);
 
-	  if (abs(deltaX) > 0 || abs(deltaY) > 0)
+	  // Fallback when no raw input is available (e.g. remote desktop)
+	  if (!s_rawMouseActive && (abs(deltaX) > 0 || abs(deltaY) > 0))
 		pSample->OnMouseMove(deltaX, -deltaY);
 
 

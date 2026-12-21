@@ -27,6 +27,8 @@
 #include "Sphere.h"
 #include "ObjectStructs.h"
 #include "FPSCamera.h"
+#include "Kerr/KerrRenderer.h"
+#include "Kerr2/K2World.h"
 #include <random>
 
 
@@ -102,6 +104,31 @@ private:
 
   std::chrono::high_resolution_clock::time_point startTime;
 
+  // Kerr black-hole mode (toggle with K). See Kerr/README_Kerr.md.
+  KerrRenderer m_kerr;
+  K2World field;
+  void EnterField();
+  bool m_kerrAvailable = false;
+  bool m_kerrMode = false;
+  bool m_kerrToggleHeld = false;
+  int m_quitCode = -1;
+  std::string m_kerrError;
+  std::chrono::high_resolution_clock::time_point m_lastFrameEnd;
+  void InitKerr();
+  void SetKerrMode(bool on);
+  // --kerr-selftest: scripted key presses (toggling, views, spin/inclination, reset), then a
+  // bit-exact comparison of the cached geodesics with a forced recomputation.
+  struct SelfTestStep { int frames; UINT8 key; bool down; };
+  std::vector<SelfTestStep> m_selfTest;
+  size_t m_selfTestPos = 0;
+  int m_selfTestWait = 0;
+  std::wstring m_selfTestDir;
+  void SelfTestTick();
+  // D3D12 debug-layer messages -> file (Debug build, environment variable MAMAS_D3D_LOG=<file>)
+  std::string m_d3dLogPath;
+  UINT64 m_d3dMsgCount[5] = {};
+  void DrainD3DMessages(bool final = false);
+
   FPSCamera* m_camera;
 
   int m_screenWidth;
@@ -142,7 +169,12 @@ private:
 
   void OnKeyUp(UINT8 key);
   void OnKeyDown(UINT8 key);
+  void OnMouseWheel(int wheelDelta) override;
+  void OnFocusLost() override;
+  void SetupPlayerWorld();
+  XMFLOAT2 m_groundMin = XMFLOAT2(0, 0), m_groundMax = XMFLOAT2(0, 0); // ground plane extent (x, z)
   bool m_raster = false;
+  bool m_tearingSupported = false; // DXGI_FEATURE_PRESENT_ALLOW_TEARING
 
   // #DXR
   struct AccelerationStructureBuffers {
@@ -233,6 +265,12 @@ private:
   void CreateShaderBindingTable();
   nv_helpers_dx12::ShaderBindingTableGenerator m_sbtHelper;
   ComPtr<ID3D12Resource> m_sbtStorage;
+
+  // Static GPU data moved from upload heaps to video memory after init
+  ComPtr<ID3D12Resource> m_materialBufferGPU;
+  ComPtr<ID3D12Resource> CopyToDefaultHeap(ID3D12Resource* uploadBuffer,
+                                           D3D12_RESOURCE_STATES finalState);
+  void MoveStaticBuffersToDefaultHeap();
 
   // #DXR Extra: Perspective Camera
   void CreateCameraBuffer();

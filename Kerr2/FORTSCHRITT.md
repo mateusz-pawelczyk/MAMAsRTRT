@@ -1,0 +1,43 @@
+# Phase 2 · Fortschritt (Kerr im Kugelfeld)
+
+Auftrag: `Kerr-Phase2/Kerr-Phase2/AUFTRAG.md` (das ZIP wurde eine Ebene tiefer entpackt als im README beschrieben;
+die Prüfbefehle laufen deshalb mit `.\Kerr-Phase2\Kerr-Phase2\...`).
+
+## Stand
+
+| Meilenstein | Status |
+|---|---|
+| Auftrag, PHYSIK, PRUEFUNG, QUELLEN gelesen | erledigt |
+| Unabhängiger Physikprüfer, unabhängiger GPU-/Schnittprüfer | gestartet |
+| Architekturentscheidung | siehe unten |
+| Kern: KS-Hamilton-Integrator, Kandidatensuche, Ereignisse | in Arbeit |
+| GPU-Export `--kerr2-capture`, check_gpu.py | offen |
+| Gemeinsame Szene, A/B, Vorführposen | offen |
+| Materialien, Glas, Beleuchtung | offen |
+| Messungen, Gegenprüfer, Bericht | offen |
+
+## Architekturentscheidung (Entwurf)
+
+- Eigener Compute-Pfad (`Kerr2/`), unabhängig von der DXR-Pipeline, die unverändert bleibt.
+- Szene: die echten CPU-Szenendaten (Kugelinstanzen, Bodendreiecke, blaues Kugelnetz, Materialien) werden in
+  KS-Koordinaten X = U (W − B)/s übertragen; CPU-BVH (Kugeln und Dreiecke) als Strukturpuffer.
+- Bahn: adaptiver Dormand–Prince 5(4) auf dem Hamiltonian aus PHYSIK.md §3 (Vakuum und Gordon-Glas), FP32,
+  dichte Ausgabe 4. Ordnung für die Schnittsuche.
+- Kandidaten: pro akzeptiertem Schritt Ellipsoid-Schranke ρ = ½√(ΔT² − L²) (PHYSIK §6), BVH-Knoten gegen die um ρ
+  erweiterte Sehne. Exakter Schnitt auf der dichten Ausgabe (Vorzeichenwechsel und innere Minima), danach
+  Nachintegration bis zum Ereignis.
+- Prüfpfade: dieselben Funktionen; der Host lädt je Testfall dessen Objektliste und Startstrahl.
+
+## Befehle
+
+Build (PowerShell im Repo-Ordner): siehe `Kerr/README_Kerr.md` (MSBuild amd64, `/t:Rebuild`).
+
+## Nächster Schritt
+
+Kern-Shader schreiben, Prüfkernel, `--kerr2-capture`, check_gpu.py.
+
+## Übernahme 21.12.2026
+Branch fix/rng-and-glass, lokale Änderungen gesichert unter ../vor-k2-20261221123143 (Patch, bin und Kerr-Ordner). RTX 3070, Treiber 621.47. CPU-Referenz und Checker-Selbsttest Exit 0. Vorhandene Architektur bleibt, K2Trace korrigiert u.a. Endpunkt- und Ebenendurchgänge. DXR hat 1003 skalierte Einheitskugeln, Boden ID 1003 und blaues Netz ID 1004. J wechselt künftig ins Feld. Als Nächstes GPU-Build und echter Vergleich über --kerr2-shots.
+
+## Erstes Feldbild und GitHub-Zwischenstand
+MSBuild 2022 x64 Release Exit 0. bin/x64/Release/D3D12HelloTriangle.exe --kerr2-shots ../k2runs/preview Exit 0. Seed 1234, Welt-FNV64 ab22593627805be2, 21205 Primitive nach Entfernen kollabierter Dreiecke, Zentrum (45.8, .9555, 46.2), Maßstab .085. Trefferfarben flach 1.40 ms, Schwarzschild 5.66 ms, Kerr .94 6.51 ms bei 640x360 (Einzelbilder). ID 1001 wird zum Ring. Standalone-GPU-Lauf 40/64 und beide Masken bestanden. Offen sind integrierte Abnahme, Gegenproben und Performance. Nachträgliche ausdrückliche Nutzerfreigabe für Branch-Push.

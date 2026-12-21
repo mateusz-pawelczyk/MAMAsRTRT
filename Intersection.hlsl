@@ -1,78 +1,41 @@
 #include "Common.hlsl"
 
-
-
-struct Sphere {
-	float3 center;
-	float radius;
-};
-
-
-cbuffer SceneConstantBuffer : register(b1, space1) {
-	float4 lightPosition;
-	float4 lightAmbientColor;
-	float4 lightDiffuseColor;
-	float  elapsedTime;
-}
-
+// Procedural unit sphere (radius 1 around the origin in object space). The
+// per-instance transform (b0, from the hit group's local root signature)
+// scales and places it. The UV computation (atan2/acos per hit) was removed:
+// no shader used it.
 cbuffer Transform : register(b0) {
 	float4x4 transform;
 	float4x4 invTransform;
 }
-//StructuredBuffer<Sphere> g_Spheres : register(t0);
-
-float3 objectRayOrigin()
-{
-	return mul(invTransform, float4(WorldRayOrigin(), 1.0f)).xyz;
-}
-
-float3 objectRayDirection()
-{
-	return mul(invTransform, float4(WorldRayDirection(), 0.0f)).xyz;
-}
-
 
 [shader("intersection")] void SphereIntersection()
 {
-	SphereAttributes attr;
+	float3 o = mul(invTransform, float4(WorldRayOrigin(), 1.0f)).xyz;
+	float3 d = mul(invTransform, float4(WorldRayDirection(), 0.0f)).xyz;
 
-
-
-	float3 oc = objectRayOrigin();
-	float a = dot(objectRayDirection(), objectRayDirection());
-	float half_b = dot(oc, objectRayDirection());
-	float c = dot(oc, oc) - 1.0f;
+	float a = dot(d, d);
+	float half_b = dot(o, d);
+	float c = dot(o, o) - 1.0f;
 	float discriminant = half_b * half_b - a * c;
 
-	if (discriminant > 0) {
+	if (discriminant > 0.0f) {
 		float sqrtd = sqrt(discriminant);
-		float t = (-half_b - sqrtd) / a; // Only considering the nearest intersection
-		float t2 = (-half_b + sqrtd) / a; // Only considering the nearest intersection
+		float invA = 1.0f / a;
+		float tNear = (-half_b - sqrtd) * invA; // entry point
+		float tFar  = (-half_b + sqrtd) * invA; // exit point
 
-		if (t >= RayTMin()) {
-			float3 P = objectRayOrigin() + t * objectRayDirection();
-			float3 N = normalize(P);
-			// Calculate UV coordinates
-			float u = atan2(N.z, N.x) / (2 * 3.14159265359f);
-			float v = (acos(N.y) / 3.14159265359f);
-			attr.uv = float2(u, 1.0f - v); // Adjust V if necessary
-			attr.normal = N;
+		// Take the nearest root in front of the ray. If the ray starts INSIDE
+		// the sphere (e.g. a ray refracted into a glass sphere), the near root
+		// is behind the origin and the exit point must be reported instead;
+		// otherwise refracted rays would never leave the sphere through its
+		// back face.
+		float t = (tNear >= RayTMin()) ? tNear : tFar;
+
+		if (t >= RayTMin() && t <= RayTCurrent()) {
+			SphereAttributes attr;
+			attr.normal = normalize(o + t * d); // outward normal; object == world direction (uniform scale)
 			ReportHit(t, 0, attr);
 		}
-		//else if (t2 > RayTMin()) // if 
-		//{
-		//	float3 P = objectRayOrigin() + t2 * objectRayDirection();
-		//	float3 N = normalize(P - sphere.center); // Normal at the intersection
-
-		//	// Calculate UV coordinates
-		//	float u = atan2(N.z, N.x) / (2 * 3.14159265359f);
-		//	float v = (acos(N.y / sphere.radius) / 3.14159265359f);
-		//	attr.uv = float2(u, 1.0f - v); // Adjust V if necessary
-		//	attr.normal = P;
-		//	ReportHit(t2, 0, attr);
-		//}
 	}
-	
-	
 }
-

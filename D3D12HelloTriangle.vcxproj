@@ -21,13 +21,13 @@
   <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='Debug|x64'" Label="Configuration">
     <ConfigurationType>Application</ConfigurationType>
     <UseDebugLibraries>true</UseDebugLibraries>
-    <PlatformToolset>v142</PlatformToolset>
+    <PlatformToolset>v143</PlatformToolset>
     <CharacterSet>Unicode</CharacterSet>
   </PropertyGroup>
   <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='Release|x64'" Label="Configuration">
     <ConfigurationType>Application</ConfigurationType>
     <UseDebugLibraries>false</UseDebugLibraries>
-    <PlatformToolset>v142</PlatformToolset>
+    <PlatformToolset>v143</PlatformToolset>
     <WholeProgramOptimization>true</WholeProgramOptimization>
     <CharacterSet>Unicode</CharacterSet>
   </PropertyGroup>
@@ -129,6 +129,7 @@
     <ClInclude Include="BLASBuilder.h" />
     <ClInclude Include="DXRHelper.h" />
     <ClInclude Include="FPSCamera.h" />
+    <ClInclude Include="Kerr\KerrRenderer.h" />
     <ClInclude Include="manipulator.h" />
     <ClInclude Include="Mesh.h" />
     <ClInclude Include="ObjectStructs.h" />
@@ -153,6 +154,12 @@
     <ClCompile Include="BaseObjectClass.cpp" />
     <ClCompile Include="BLASBuilder.cpp" />
     <ClCompile Include="FPSCamera.cpp" />
+    <ClCompile Include="Kerr2\K2GPU.cpp"><PrecompiledHeader>NotUsing</PrecompiledHeader><LanguageStandard>stdcpp17</LanguageStandard></ClCompile>
+    <ClCompile Include="Kerr2\K2BVH.cpp"><PrecompiledHeader>NotUsing</PrecompiledHeader><LanguageStandard>stdcpp17</LanguageStandard></ClCompile>
+    <ClCompile Include="Kerr2\K2World.cpp"><PrecompiledHeader>NotUsing</PrecompiledHeader><LanguageStandard>stdcpp17</LanguageStandard></ClCompile>
+    <ClCompile Include="Kerr\KerrRenderer.cpp">
+      <PrecompiledHeader>NotUsing</PrecompiledHeader>
+    </ClCompile>
     <ClCompile Include="manipulator.cpp" />
     <ClCompile Include="Mesh.cpp" />
     <ClCompile Include="nv_helpers_dx12\BottomLevelASGenerator.cpp">

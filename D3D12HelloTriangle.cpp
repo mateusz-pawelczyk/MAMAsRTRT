@@ -18,6 +18,7 @@
 #include "D3D12HelloTriangle.h"
 
 #include "DXRHelper.h"
+#include <fstream>
 #include "nv_helpers_dx12/BottomLevelASGenerator.h"
 
 #include "nv_helpers_dx12/RaytracingPipelineGenerator.h"
@@ -28,6 +29,14 @@
 #include "manipulator.h"
 
 #include "BLASBuilder.h"
+
+// Benchmark mode (environment variable MAMAS_BENCH=1): fixed random scene and a
+// fixed camera looking over the sphere field, so frame times are comparable
+// between runs. Normal starts are not affected.
+static bool IsBenchMode() {
+  char value[8] = {};
+  return GetEnvironmentVariableA("MAMAS_BENCH", value, sizeof(value)) > 0 && value[0] == '1';
+}
 #include "OBJ_Loader.h"
 
 D3D12HelloTriangle::D3D12HelloTriangle(UINT width, UINT height,
@@ -48,7 +57,9 @@ void D3D12HelloTriangle::OnInit() {
       glm::vec3(1.5f, 1.5f, 1.5f), glm::vec3(0, 0, 0), glm::vec3(0, 1, 0));
   startTime = std::chrono::high_resolution_clock::now();
 
-  m_camera = new FPSCamera({ 1.5f, 1.5f, 1.5f }, { 0, 0, 0 }, { 0, 1, 0 });
+  // Player starts on the ground at the corner of the field, looking over the
+  // spheres (yaw 45 deg = towards +x/+z, slightly down).
+  m_camera = new FPSCamera({ -1.5f, 0.0f, -1.5f }, 45.0f, -3.0f);
   
    m_screenWidth = GetSystemMetrics(SM_CXSCREEN);
    m_screenHeight = GetSystemMetrics(SM_CYSCREEN);
@@ -104,11 +115,271 @@ void D3D12HelloTriangle::OnInit() {
   // UAV), and create the heap referencing the resources used by the raytracing,
   // such as the acceleration structure
   CreateShaderResourceHeap(); // #DXR
-  CreateShaderResourceHeap(); // #DXR
 
   // Create the shader binding table and indicating which shaders
   // are invoked for each instance in the  AS
   CreateShaderBindingTable();
+
+  // The scene is static: upload instance/material data once (instead of every
+  // frame) and move the data the GPU reads on every ray hit into video memory.
+  m_sphere->updateInstanceBuffers();
+  m_sphere->updateMaterialBuffers();
+  UpdateInstancePropertiesBuffer();
+  MoveStaticBuffersToDefaultHeap();
+
+  // Collision world for the player (spheres and ground exist only now)
+  SetupPlayerWorld();
+
+  // Kerr black-hole mode (compute path, independent of the DXR scene)
+  InitKerr();
+}
+
+//-----------------------------------------------------------------------------
+// Kerr mode set-up and command line:
+//   --kerr                         start in Kerr mode
+//   --kerr-capture <dir>           write s0.bin, s94.bin, disk.bin (PRUEFUNG.md) and exit
+//   --kerr-capture-pose <file> <a> <incl_deg> <disk 0|1> [w h]   one extra raw capture, then exit
+//   --kerr-bench <dir>             timing run (kerr-bench.txt/.csv), then exit
+//   --kerr-shots <dir>             render the views with all layers to BMP files, then exit
+//   --kerr-selftest <dir>          scripted toggling/pose changes + cache check (exit 0 = pass)
+// Exit codes of capture/bench runs: 0 ok, 2 error.
+//
+void D3D12HelloTriangle::EnterField() {
+    if(!field.initialized){
+        field.gpu.Init(m_device.Get(),m_commandQueue.Get());
+        field.initialized=true;
+    }
+    if(!field.ready) {
+        UINT count=m_sphere->getSphereInstanceCount();
+        for(UINT i=0;i<=count;++i) {
+            auto& m=BaseObjectClass::SceneMaterial(i);
+            auto& group=BaseObjectClass::m_hitGroups.at(i).first;
+            K2Mat mat={};
+            XMStoreFloat3(&mat.albedo,m.attenuation);
+            mat.type=group==L"SphereHitGroupDielectric"?2:group==L"SphereHitGroupMetal"?1:0;
+            mat.ior=mat.type==2?m.refractionIndex:1;
+            mat.rough=m.fuzz;
+            field.mats.push_back(mat);
+            if(i==count) break;
+            auto t=m_instances[i].second;
+            XMFLOAT3 center;
+            XMStoreFloat3(&center,t.r[3]);
+            float r=XMVectorGetX(XMVector3Length(t.r[0]));
+            field.prims.push_back({center,0,{r,0,0},i,{},i});
+        }
+        XMFLOAT3 a={m_groundMin.x,0,m_groundMin.y}, b={a.x,0,m_groundMax.y};
+        XMFLOAT3 c={m_groundMax.x,0,a.z}, d={c.x,0,b.z};
+        field.prims.push_back({a,1,b,count,d,count});
+        field.prims.push_back({a,1,d,count,c,count});
+        field.mats.push_back({{},3,{0,0,1},1,0,0,{}});
+        for(auto face:field.mesh){
+            for(auto p:{&face.p0,&face.p1,&face.p2})
+                XMStoreFloat3(p,XMVector3TransformCoord(XMLoadFloat3(p),m_instances.back().second));
+            face.obj=face.mat=count+1;
+            field.prims.push_back(face);
+        }
+        field.Setup();
+        field.Pose(*m_camera,0);
+    }
+    SetKerrMode(false);
+    field.active=true;
+    field.frame=0;
+    m_camera->AvoidHole({field.center.x,field.center.y,field.center.z},3.1f*field.scale);
+    m_camera->Update(0);
+}
+
+void D3D12HelloTriangle::InitKerr() {
+  try {
+    m_kerr.Init(m_device.Get(), m_commandQueue.Get(), GetWidth(), GetHeight());
+    m_kerrAvailable = true;
+  } catch (const std::exception& e) {
+    m_kerrError = e.what();
+    OutputDebugStringA((std::string("Kerr mode unavailable: ") + m_kerrError + "\n").c_str());
+  }
+  int argc = 0;
+  LPWSTR* argv = CommandLineToArgvW(GetCommandLineW(), &argc);
+  bool quit = false; int code = 0;
+  for (int i = 1; i < argc; ++i) {
+    std::wstring arg = argv[i];
+    if (arg == L"--kerr2" || arg == L"--kerr2-shots" || arg == L"--kerr2-capture") {
+      quit=arg!=L"--kerr2";
+      try {
+        if(quit && i+1>=argc) throw std::runtime_error("Missing output directory");
+        if(arg==L"--kerr2-capture"){
+          field.gpu.Init(m_device.Get(),m_commandQueue.Get());
+          field.gpu.Capture(argv[++i]);
+        } else {
+          EnterField();
+          if(quit){
+            std::wstring dir=argv[++i];
+            field.Shots(*m_camera,dir,i+1<argc?_wtoi(argv[i+1]):0);
+          }
+        }
+      } catch(const std::exception& e) {
+        std::ofstream("k2-error.txt")<<e.what(); code=2; quit=true;
+      }
+    } else if (arg == L"--kerr") {
+      SetKerrMode(true);
+    } else if (arg == L"--kerr-capture" && i + 1 < argc) {
+      std::wstring dir = argv[++i];
+      quit = true;
+      if (!m_kerrAvailable) { code = 2; continue; }
+      CreateDirectoryW(dir.c_str(), nullptr);
+      struct Job { const wchar_t* name; double a; bool disk; } jobs[] = {
+        { L"s0.bin", 0.0, false }, { L"s94.bin", 0.94, false }, { L"disk.bin", 0.94, true } };
+      for (const Job& j : jobs) {
+        KerrRenderer::Pose p; p.a = j.a; p.inclDeg = 74.0;
+        std::string err;
+        if (!m_kerr.Capture(dir + L"\\" + j.name, p, j.disk, 960, 540, &err)) {
+          OutputDebugStringA(("Kerr capture failed: " + err + "\n").c_str()); code = 2;
+        }
+      }
+    } else if (arg == L"--kerr-capture-pose" && i + 4 < argc) {
+      std::wstring file = argv[i + 1];
+      KerrRenderer::Pose p; p.a = _wtof(argv[i + 2]); p.inclDeg = _wtof(argv[i + 3]);
+      bool disk = _wtoi(argv[i + 4]) != 0;
+      i += 4;
+      UINT w = 960, h = 540;
+      if (i + 2 < argc && argv[i + 1][0] != L'-') { w = _wtoi(argv[i + 1]); h = _wtoi(argv[i + 2]); i += 2; }
+      quit = true;
+      // supported range: 0 <= a < 1 (horizon exists), camera off the axis, sensible image size
+      if (!(p.a >= 0.0 && p.a < 1.0 && p.inclDeg > 0.0 && p.inclDeg < 180.0 && w >= 8 && h >= 8 && w <= 16384 && h <= 16384)) {
+        OutputDebugStringA("Kerr capture: pose or size out of range\n"); code = 2; continue;
+      }
+      std::string err;
+      if (!m_kerrAvailable || !m_kerr.Capture(file, p, disk, w, h, &err)) {
+        OutputDebugStringA(("Kerr capture failed: " + err + "\n").c_str()); code = 2;
+      }
+    } else if (arg == L"--kerr-shots" && i + 1 < argc) {
+      std::wstring dir = argv[++i];
+      quit = true;
+      if (!m_kerrAvailable) { code = 2; continue; }
+      CreateDirectoryW(dir.c_str(), nullptr);
+      using KR = KerrRenderer;
+      struct ShotJob { const wchar_t* name; KR::View view; double a, incl, phase; bool em; } shots[] = {
+        { L"main.bmp", KR::ViewMain, 0.94, 74, 3.8, true },
+        { L"main_frozen.bmp", KR::ViewMain, 0.94, 74, 3.8, false },
+        { L"main_phase0.bmp", KR::ViewMain, 0.94, 74, 0.0, true },
+        { L"grid.bmp", KR::ViewSkyGrid, 0.94, 74, 3.8, true },
+        { L"g.bmp", KR::ViewRedshift, 0.94, 74, 3.8, true },
+        { L"dt.bmp", KR::ViewDelay, 0.94, 74, 3.8, true },
+        { L"grid_a0.bmp", KR::ViewSkyGrid, 0.0, 74, 3.8, true },
+        { L"main_a0.bmp", KR::ViewMain, 0.0, 74, 3.8, true },
+        { L"main_a99_i89.bmp", KR::ViewMain, 0.99, 89, 3.8, true },
+        { L"main_a99_i3.bmp", KR::ViewMain, 0.99, 3, 3.8, true },
+        { L"grid_a99_i3.bmp", KR::ViewSkyGrid, 0.99, 3, 3.8, true },
+        { L"g_a99_i89.bmp", KR::ViewRedshift, 0.99, 89, 3.8, true } };
+      for (const ShotJob& s : shots) {
+        KR::Shot shot; shot.view = s.view; shot.pose.a = s.a; shot.pose.inclDeg = s.incl;
+        shot.phase = s.phase; shot.emissionTime = s.em;
+        std::string err;
+        if (!m_kerr.Snapshot(dir + L"\\" + s.name, shot, &err)) {
+          OutputDebugStringA(("Kerr snapshot failed: " + err + "\n").c_str()); code = 2;
+        }
+      }
+    } else if (arg == L"--kerr-selftest" && i + 1 < argc) {
+      m_selfTestDir = argv[++i];
+      if (!m_kerrAvailable) { quit = true; code = 2; continue; }
+      CreateDirectoryW(m_selfTestDir.c_str(), nullptr);
+      auto press = [&](UINT8 k, int hold, int after) {
+        m_selfTest.push_back({ hold, k, true });
+        m_selfTest.push_back({ after, k, false });
+      };
+      press('K', 1, 5);                                   // into Kerr mode
+      for (int cycle = 0; cycle < 12; ++cycle) {
+        press('2', 1, 3);                                 // sky grid (disk off -> invalidation)
+        press(VK_RIGHT, 12, 2);                           // spin up
+        press('3', 1, 3);                                 // g view (disk on again)
+        press(VK_UP, 12, 2);                              // inclination up
+        press('4', 1, 2);
+        press(VK_DOWN, 25, 2);                            // inclination down
+        press('P', 1, 2); press('T', 1, 2); press('O', 1, 2);
+        press('1', 1, 2);
+        press('K', 1, 4);                                 // back to the original DXR scene ...
+        press('W', 3, 2);                                 // ... where keys go to the player
+        press('K', 1, 3);                                 // and into Kerr mode again
+        if (cycle % 3 == 2) press('R', 1, 2);            // reference pose
+      }
+      press('P', 1, 1); press('T', 1, 1); press('O', 1, 1);
+      press('R', 1, 12);                                  // reference pose; let all 8 layers fill
+    } else if (arg == L"--kerr-bench" && i + 1 < argc) {
+      std::wstring dir = argv[++i];
+      if (!m_kerrAvailable) { quit = true; code = 2; continue; }
+      CreateDirectoryW(dir.c_str(), nullptr);
+      SetKerrMode(true);
+      m_kerr.StartBench(dir);
+    }
+  }
+  LocalFree(argv);
+  DrainD3DMessages();
+  if (quit) { m_quitCode = code; PostQuitMessage(code); }
+  m_lastFrameEnd = std::chrono::high_resolution_clock::now();
+}
+
+void D3D12HelloTriangle::SetKerrMode(bool on) {
+  if (on && !m_kerrAvailable) return;
+  if (on == m_kerrMode) return;
+  if (on && !m_kerr.EnsureResources(&m_kerrError)) {
+    OutputDebugStringA(("Kerr mode unavailable: " + m_kerrError + "\n").c_str());
+    return;
+  }
+  m_kerrMode = on;
+  m_camera->ReleaseAllKeys();
+  m_kerr.ReleaseKeys();
+  // the DXR accumulation restarts cleanly when returning to the original scene
+  m_frameBuffer.frameIndex = 0;
+  m_frameBuffer.cameraMoved = true;
+}
+
+//-----------------------------------------------------------------------------
+// Copy an upload-heap buffer into a new default-heap (video memory) buffer.
+// Upload heaps live in system memory and are read across PCIe; data that is
+// read on every ray hit (SBT records, materials) belongs in video memory.
+// Must be called while the command list is closed and the GPU is idle.
+//
+ComPtr<ID3D12Resource> D3D12HelloTriangle::CopyToDefaultHeap(
+    ID3D12Resource *uploadBuffer, D3D12_RESOURCE_STATES finalState) {
+  D3D12_RESOURCE_DESC desc = uploadBuffer->GetDesc();
+  ComPtr<ID3D12Resource> gpuBuffer;
+  ThrowIfFailed(m_device->CreateCommittedResource(
+      &nv_helpers_dx12::kDefaultHeapProps, D3D12_HEAP_FLAG_NONE, &desc,
+      D3D12_RESOURCE_STATE_COMMON, nullptr, IID_PPV_ARGS(&gpuBuffer)));
+
+  ThrowIfFailed(m_commandAllocator->Reset());
+  ThrowIfFailed(m_commandList->Reset(m_commandAllocator.Get(), nullptr));
+  m_commandList->ResourceBarrier(1, &CD3DX12_RESOURCE_BARRIER::Transition(
+      gpuBuffer.Get(), D3D12_RESOURCE_STATE_COMMON, D3D12_RESOURCE_STATE_COPY_DEST));
+  m_commandList->CopyResource(gpuBuffer.Get(), uploadBuffer);
+  m_commandList->ResourceBarrier(1, &CD3DX12_RESOURCE_BARRIER::Transition(
+      gpuBuffer.Get(), D3D12_RESOURCE_STATE_COPY_DEST, finalState));
+  ThrowIfFailed(m_commandList->Close());
+  ID3D12CommandList *lists[] = {m_commandList.Get()};
+  m_commandQueue->ExecuteCommandLists(1, lists);
+  WaitForPreviousFrame(); // the upload buffer may be released afterwards
+  return gpuBuffer;
+}
+
+void D3D12HelloTriangle::MoveStaticBuffersToDefaultHeap() {
+  // Shader binding table: read for every TraceRay / hit / miss.
+  m_sbtStorage = CopyToDefaultHeap(
+      m_sbtStorage.Get(), D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
+
+  // Materials: read in every closest-hit shader. Re-point the SRV (heap slot
+  // 4, see CreateShaderResourceHeap) to the video-memory copy.
+  m_materialBufferGPU = CopyToDefaultHeap(
+      BaseObjectClass::m_materialBuffer.Get(),
+      D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
+
+  D3D12_SHADER_RESOURCE_VIEW_DESC srvDesc = {};
+  srvDesc.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
+  srvDesc.Format = DXGI_FORMAT_UNKNOWN;
+  srvDesc.ViewDimension = D3D12_SRV_DIMENSION_BUFFER;
+  srvDesc.Buffer.NumElements = BaseObjectClass::totalInstanceCount;
+  srvDesc.Buffer.StructureByteStride = sizeof(Material);
+  srvDesc.Buffer.Flags = D3D12_BUFFER_SRV_FLAG_NONE;
+  D3D12_CPU_DESCRIPTOR_HANDLE handle = m_srvUavHeap->GetCPUDescriptorHandleForHeapStart();
+  handle.ptr += 4 * m_device->GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
+  m_device->CreateShaderResourceView(m_materialBufferGPU.Get(), &srvDesc, handle);
 }
 
 // Load the rendering pipeline dependencies.
@@ -125,6 +396,17 @@ void D3D12HelloTriangle::LoadPipeline() {
     ComPtr<ID3D12Debug> debugController;
     if (SUCCEEDED(D3D12GetDebugInterface(IID_PPV_ARGS(&debugController)))) {
       debugController->EnableDebugLayer();
+
+      // Optional GPU-based validation (very slow): set the environment
+      // variable MAMAS_GPU_VALIDATION=1 before starting the program.
+      char gbv[8] = {};
+      if (GetEnvironmentVariableA("MAMAS_GPU_VALIDATION", gbv, sizeof(gbv)) > 0 && gbv[0] == '1') {
+        ComPtr<ID3D12Debug1> debugController1;
+        if (SUCCEEDED(debugController.As(&debugController1))) {
+          debugController1->SetEnableGPUBasedValidation(TRUE);
+          OutputDebugStringA("MAMAsRTRT: GPU-based validation enabled\n");
+        }
+      }
 
       // Enable additional debug layers.
       dxgiFactoryFlags |= DXGI_CREATE_FACTORY_DEBUG;
@@ -150,6 +432,17 @@ void D3D12HelloTriangle::LoadPipeline() {
                                     IID_PPV_ARGS(&m_device)));
   }
 
+#if defined(_DEBUG)
+  {
+    char logPath[MAX_PATH] = {};
+    if (GetEnvironmentVariableA("MAMAS_D3D_LOG", logPath, MAX_PATH) > 0) {
+      m_d3dLogPath = logPath;
+      FILE* f = nullptr;
+      if (fopen_s(&f, m_d3dLogPath.c_str(), "w") == 0 && f) { fprintf(f, "D3D12 debug layer messages\n"); fclose(f); }
+    }
+  }
+#endif
+
   // Describe and create the command queue.
   D3D12_COMMAND_QUEUE_DESC queueDesc = {};
   queueDesc.Flags = D3D12_COMMAND_QUEUE_FLAG_NONE;
@@ -159,6 +452,14 @@ void D3D12HelloTriangle::LoadPipeline() {
       m_device->CreateCommandQueue(&queueDesc, IID_PPV_ARGS(&m_commandQueue)));
 
   // Describe and create the swap chain.
+  // Borderless fullscreen window on the primary monitor. Exclusive fullscreen
+  // (SetFullscreenState) was dropped: it is left automatically as soon as the
+  // window loses focus (e.g. a click on another monitor), after which every
+  // Present failed with DXGI ERROR #117 and the program crashed. With the flip
+  // model a borderless window is just as fast and survives focus changes.
+  m_width = m_screenWidth;
+  m_height = m_screenHeight;
+
   DXGI_SWAP_CHAIN_DESC1 swapChainDesc = {};
   swapChainDesc.BufferCount = FrameCount;
   swapChainDesc.Width = m_width;
@@ -168,21 +469,28 @@ void D3D12HelloTriangle::LoadPipeline() {
   swapChainDesc.SwapEffect = DXGI_SWAP_EFFECT_FLIP_DISCARD;
   swapChainDesc.SampleDesc.Count = 1;
 
+  // Allow presenting without waiting for VSync (tearing) when the system
+  // supports it, so the frame rate is not capped at the monitor refresh rate.
+  {
+    ComPtr<IDXGIFactory5> factory5;
+    BOOL allowTearing = FALSE;
+    if (SUCCEEDED(factory.As(&factory5)) &&
+        SUCCEEDED(factory5->CheckFeatureSupport(DXGI_FEATURE_PRESENT_ALLOW_TEARING,
+                                                &allowTearing, sizeof(allowTearing))))
+      m_tearingSupported = allowTearing == TRUE;
+  }
+  swapChainDesc.Flags = m_tearingSupported ? DXGI_SWAP_CHAIN_FLAG_ALLOW_TEARING : 0;
 
-  m_width = m_screenWidth;
-  m_height = m_screenHeight;
   ComPtr<IDXGISwapChain1> swapChain;
   ThrowIfFailed(factory->CreateSwapChainForHwnd(
       m_commandQueue.Get(), // Swap chain needs the queue so that it can force a
                             // flush on it.
       Win32Application::GetHwnd(), &swapChainDesc, nullptr, nullptr,
       &swapChain));
-  // FULLSCREEN START - comment out if not wanting fullscreen mode.
-  swapChain->SetFullscreenState(TRUE, nullptr);
-  swapChain->ResizeBuffers(FrameCount, m_screenWidth, m_screenHeight, DXGI_FORMAT_R8G8B8A8_UNORM, DXGI_SWAP_CHAIN_FLAG_ALLOW_MODE_SWITCH);
+  // FULLSCREEN START - borderless window covering the primary monitor.
   SetWindowLongPtr(Win32Application::GetHwnd(), GWL_STYLE, WS_POPUP);
   SetWindowPos(Win32Application::GetHwnd(), HWND_TOP, 0, 0, m_screenWidth, m_screenHeight, SWP_NOZORDER | SWP_FRAMECHANGED | SWP_SHOWWINDOW);
- 
+
   // This sample does not support fullscreen transitions.
   ThrowIfFailed(factory->MakeWindowAssociation(Win32Application::GetHwnd(),
                                                DXGI_MWA_NO_ALT_ENTER));
@@ -440,8 +748,15 @@ void D3D12HelloTriangle::OnUpdate() {
 	auto currentTime = std::chrono::high_resolution_clock::now();
 	float elapsedTime = std::chrono::duration<float, std::chrono::seconds::period>(
 		currentTime - startTime).count();
-	m_camera->SetDeltaTime(elapsedTime - m_scene.elapsedTime);
-	m_camera->Update(&m_frameBuffer.frameIndex, &m_frameBuffer.cameraMoved);
+	// Player physics + camera effects. Restart the accumulation only when the
+	// rendered view actually changed.
+	if (m_kerrMode) {
+		m_kerr.Update(elapsedTime - m_scene.elapsedTime);
+	} else if (m_camera->Update(elapsedTime - m_scene.elapsedTime)) {
+        field.frame=0;
+		m_frameBuffer.cameraMoved = true;
+		m_frameBuffer.frameIndex = 0;
+	}
 	// Update the SceneConstantBuffer
 	m_scene.elapsedTime = elapsedTime;
 
@@ -449,8 +764,8 @@ void D3D12HelloTriangle::OnUpdate() {
   // #DXR Extra: Perspective Camera
   UpdateCameraBuffer();
   UpdateSceneConstantBuffer();
-  m_sphere->updateInstanceBuffers();
-  m_sphere->updateMaterialBuffers();
+  // Instances and materials are static: they are uploaded once in OnInit
+  // (MoveStaticBuffersToDefaultHeap) instead of every frame.
   //m_instances[2].second *= XMMatrixTranslation(sin(elapsedTime/100.f) * 5.0f, 0.0f, 0.0f);
   // #DXR Extra - Refitting
   // Increment the time counter at each frame, and update the corresponding
@@ -462,8 +777,6 @@ void D3D12HelloTriangle::OnUpdate() {
       XMMatrixRotationAxis({0.f, 1.f, 0.f},
                            static_cast<float>(m_time) / 50.0f) *
       XMMatrixTranslation(0.f, 0.1f * cosf(m_time / 20.f), 0.f);*/
-  // #DXR Extra - Refitting
-  UpdateInstancePropertiesBuffer();
   m_frameBuffer.cameraMoved = false;
 
 }
@@ -471,16 +784,56 @@ void D3D12HelloTriangle::OnUpdate() {
 // Render the scene.
 void D3D12HelloTriangle::OnRender() {
   // Record all the commands we need to render the scene into the command list.
+  if(m_quitCode>=0) return;
+  if(field.active && !m_kerrMode) field.Draw(*m_camera,m_renderTargets[m_frameIndex].Get());
+  else {
   PopulateCommandList();
 
   // Execute the command list.
   ID3D12CommandList *ppCommandLists[] = {m_commandList.Get()};
   m_commandQueue->ExecuteCommandLists(_countof(ppCommandLists), ppCommandLists);
 
+  }
   // Present the frame.
-  ThrowIfFailed(m_swapChain->Present(1, 0));
+  ThrowIfFailed(m_swapChain->Present(0, m_tearingSupported ? DXGI_PRESENT_ALLOW_TEARING : 0)); // uncapped: no VSync wait
 
   WaitForPreviousFrame();
+
+  DrainD3DMessages();
+  SelfTestTick();
+  auto frameEnd = std::chrono::high_resolution_clock::now();
+  double cpuFrameMs = std::chrono::duration<double, std::milli>(frameEnd - m_lastFrameEnd).count();
+  m_lastFrameEnd = frameEnd;
+  if (m_kerrMode) {
+    m_kerr.AfterFrame(cpuFrameMs);
+    if (m_kerr.BenchFinished() && m_quitCode < 0) {
+      m_quitCode = m_kerr.BenchExitCode();
+      PostQuitMessage(m_quitCode);
+    }
+  }
+
+  // FPS counter: window title + debug output, updated once per second.
+  static auto statsStart = std::chrono::high_resolution_clock::now();
+  static UINT statsFrames = 0;
+  ++statsFrames;
+  auto now = std::chrono::high_resolution_clock::now();
+  double elapsed = std::chrono::duration<double>(now - statsStart).count();
+  if (elapsed >= 1.0) {
+    double fps = statsFrames / elapsed;
+    wchar_t title[160];
+    swprintf_s(title, L"MAMAsRTRT - %.1f FPS (%.1f ms) - %u frames accumulated",
+               fps, 1000.0 / fps, static_cast<UINT>(m_frameBuffer.frameIndex));
+    if (m_kerrMode) SetWindowTextW(Win32Application::GetHwnd(), m_kerr.Title(fps).c_str());
+    else if(field.active) SetWindowTextW(Win32Application::GetHwnd(),field.Title().c_str());
+    else { wcscat_s(title,L" | J field / K Kerr"); SetWindowTextW(Win32Application::GetHwnd(), title); }
+    char line[512];
+    sprintf_s(line, "MAMAsRTRT stats: %.1f FPS, %.1f ms, accumulated %u | %s\n",
+              fps, 1000.0 / fps, static_cast<UINT>(m_frameBuffer.frameIndex),
+              m_kerrMode ? m_kerr.StatsLine().c_str() : m_camera->GetDebugState().c_str());
+    OutputDebugStringA(line);
+    statsStart = now;
+    statsFrames = 0;
+  }
 }
 
 void D3D12HelloTriangle::OnDestroy() {
@@ -489,8 +842,59 @@ void D3D12HelloTriangle::OnDestroy() {
 	m_swapChain->SetFullscreenState(FALSE, nullptr); // FALSE to exit full-screen
 
   WaitForPreviousFrame();
+  DrainD3DMessages(true);
 
   CloseHandle(m_fenceEvent);
+}
+
+// Copies all stored debug-layer messages into the log file (no-op without MAMAS_D3D_LOG).
+void D3D12HelloTriangle::DrainD3DMessages(bool final) {
+  if (m_d3dLogPath.empty()) return;
+  ComPtr<ID3D12InfoQueue> iq;
+  if (FAILED(m_device.As(&iq))) return;
+  UINT64 n = iq->GetNumStoredMessages();
+  FILE* f = nullptr;
+  if (fopen_s(&f, m_d3dLogPath.c_str(), "a") != 0 || !f) return;
+  static const char* sev[] = { "CORRUPTION", "ERROR", "WARNING", "INFO", "MESSAGE" };
+  for (UINT64 i = 0; i < n; ++i) {
+    SIZE_T len = 0;
+    if (FAILED(iq->GetMessage(i, nullptr, &len))) continue;
+    std::vector<char> buf(len);
+    auto* msg = reinterpret_cast<D3D12_MESSAGE*>(buf.data());
+    if (FAILED(iq->GetMessage(i, msg, &len))) continue;
+    UINT s = static_cast<UINT>(msg->Severity) < 5 ? static_cast<UINT>(msg->Severity) : 4;
+    ++m_d3dMsgCount[s];
+    fprintf(f, "[%s] id=%d %s\n", sev[s], static_cast<int>(msg->ID), msg->pDescription);
+  }
+  iq->ClearStoredMessages();
+  if (final)
+    fprintf(f, "summary: corruption=%llu error=%llu warning=%llu info=%llu message=%llu\n", m_d3dMsgCount[0],
+            m_d3dMsgCount[1], m_d3dMsgCount[2], m_d3dMsgCount[3], m_d3dMsgCount[4]);
+  fclose(f);
+}
+
+void D3D12HelloTriangle::SelfTestTick() {
+  if (m_selfTest.empty() || m_quitCode >= 0) return;
+  if (m_selfTestWait > 0) { --m_selfTestWait; return; }
+  while (m_selfTestPos < m_selfTest.size()) {
+    const SelfTestStep& s = m_selfTest[m_selfTestPos++];
+    if (s.down) OnKeyDown(s.key); else OnKeyUp(s.key);
+    if (s.frames > 0) { m_selfTestWait = s.frames; return; }
+  }
+  // script finished: Kerr mode on, reference pose, all layers filled
+  std::string report;
+  long long bad = m_kerrMode ? m_kerr.VerifyCacheAgainstRecompute(&report) : -1;
+  FILE* f = nullptr;
+  std::wstring path = m_selfTestDir + L"\\kerr-selftest.txt";
+  if (_wfopen_s(&f, path.c_str(), L"w") == 0 && f) {
+    const KerrRenderer::Pose& p = m_kerr.CurrentPose();
+    fprintf(f, "steps executed: %zu\nkerr mode at end: %d\npose at end: a=%.6f incl=%.6f (reference 0.94 / 74)\nlayers: %u\n%s\n",
+            m_selfTestPos, m_kerrMode ? 1 : 0, p.a, p.inclDeg, m_kerr.ValidLayers(), report.c_str());
+    fclose(f);
+  }
+  m_quitCode = (bad == 0 && m_kerrMode) ? 0 : 1;
+  m_selfTest.clear();
+  PostQuitMessage(m_quitCode);
 }
 
 void D3D12HelloTriangle::PopulateCommandList() {
@@ -527,14 +931,17 @@ void D3D12HelloTriangle::PopulateCommandList() {
   m_commandList->OMSetRenderTargets(1, &rtvHandle, FALSE, &dsvHandle);
 
  
-    // #DXR Extra - Refitting
-    // Refit the top-level acceleration structure to account for the new
-    // transform matrix of the triangle. Note that the build contains a barrier,
-    // hence we can do the rendering in the same command list
-    CreateTopLevelAS(m_instances, true);
+    // The scene is static, so the top-level acceleration structure built in
+    // CreateAccelerationStructures() stays valid: no per-frame refit. If
+    // instances ever move again: build it with allowUpdate = true in
+    // CreateTopLevelAS and call CreateTopLevelAS(m_instances, true) here.
     // #DXR
     // Bind the descriptor heap giving access to the top-level acceleration
     // structure, as well as the raytracing output
+  if (m_kerrMode) {
+    // Kerr mode: compute path with its own descriptor heap; the DXR resources are untouched.
+    m_kerr.Record(m_commandList.Get(), m_renderTargets[m_frameIndex].Get());
+  } else {
     std::vector<ID3D12DescriptorHeap *> heaps = {m_srvUavHeap.Get()};
     m_commandList->SetDescriptorHeaps(static_cast<UINT>(heaps.size()),
                                       heaps.data());
@@ -613,7 +1020,7 @@ void D3D12HelloTriangle::PopulateCommandList() {
         m_renderTargets[m_frameIndex].Get(), D3D12_RESOURCE_STATE_COPY_DEST,
         D3D12_RESOURCE_STATE_RENDER_TARGET);
     m_commandList->ResourceBarrier(1, &transition);
-  
+  }
 
   // Indicate that the back buffer will now be used to present.
   m_commandList->ResourceBarrier(1, &CD3DX12_RESOURCE_BARRIER::Transition(
@@ -656,12 +1063,65 @@ void D3D12HelloTriangle::CheckRaytracingSupport() {
 //
 //
 void D3D12HelloTriangle::OnKeyDown(UINT8 key) {
-	m_frameBuffer.cameraMoved = true;
-	m_frameBuffer.frameIndex = 0;
-	m_camera->OnKeyDown(key);
+    if(key=='J' && !field.held[key]){
+        field.held[key]=true;
+        if(field.active && !m_kerrMode){
+            field.active=false;
+            m_camera->AvoidHole({},0);
+            m_frameBuffer.frameIndex=0;
+            m_frameBuffer.cameraMoved=true;
+        } else try { EnterField(); }
+        catch(const std::exception& e){ MessageBoxA(nullptr,e.what(),"Kerr2",MB_OK); }
+        return;
+    }
+    if(field.active && !m_kerrMode && !field.held[key]) field.Key(*m_camera,key);
+    field.held[key]=true;
+    if(key=='K') field.frame=0;
+	if (key == 'K') {               // toggle once per press (ignore auto-repeat)
+		if (!m_kerrToggleHeld) SetKerrMode(!m_kerrMode);
+		m_kerrToggleHeld = true;
+		return;
+	}
+	if (m_kerrMode) m_kerr.OnKeyDown(key);
+	else m_camera->OnKeyDown(key);
+}
+
+void D3D12HelloTriangle::OnMouseWheel(int wheelDelta) {
+	if (m_kerrMode) return;
+	m_camera->OnMouseWheel(wheelDelta);
+}
+
+void D3D12HelloTriangle::OnFocusLost() {
+    ZeroMemory(field.held,sizeof field.held);
+	m_camera->ReleaseAllKeys(); // no stuck keys after Alt+Tab
+	m_kerr.ReleaseKeys();
+	m_kerrToggleHeld = false;   // a K released while unfocused must not block the next press
+}
+
+//-----------------------------------------------------------------------------
+// Collision world for the player: all spheres (center + radius from their
+// instance transform) and the ground plane.
+//
+void D3D12HelloTriangle::SetupPlayerWorld() {
+	std::vector<FPSCamera::SphereCollider> spheres;
+	for (UINT i = 0; i < m_sphere->getSphereInstanceCount(); ++i) {
+		XMMATRIX t = m_sphere->getInstance(i).transform;
+		FPSCamera::SphereCollider s;
+		s.radius = XMVectorGetX(XMVector3Length(t.r[0])); // uniform scale = radius
+		s.center = { XMVectorGetX(t.r[3]), XMVectorGetY(t.r[3]), XMVectorGetZ(t.r[3]) };
+		spheres.push_back(s);
+	}
+	// Small blue mesh sphere near the origin (radius 0.2, see CreateSphere)
+	spheres.push_back({ { 0.6f, 0.01f, 0.0f }, 0.2f });
+
+	m_camera->SetWorld(std::move(spheres), 0.0f, m_groundMin.x, m_groundMin.y, m_groundMax.x, m_groundMax.y);
+	m_camera->SetAspectRatio(static_cast<float>(m_screenWidth) / static_cast<float>(m_screenHeight));
 }
 
 void D3D12HelloTriangle::OnKeyUp(UINT8 key) {
+    field.held[key]=false;
+	if (key == 'K') m_kerrToggleHeld = false;
+	m_kerr.OnKeyUp(key);    // key-ups go to both, so nothing can stay pressed across a toggle
 	m_camera->OnKeyUp(key);
 }
 
@@ -759,7 +1219,7 @@ void D3D12HelloTriangle::CreateTopLevelAS(
     UINT64 scratchSize, resultSize, instanceDescsSize;
 
     m_topLevelASGenerator.ComputeASBufferSizes(
-        m_device.Get(), true, &scratchSize, &resultSize, &instanceDescsSize);
+        m_device.Get(), false /* static scene: no refit, fastest traversal */, &scratchSize, &resultSize, &instanceDescsSize);
 
     // Create the scratch and result buffers. Since the build is all done on
     // GPU, those can be allocated on the default heap
@@ -890,7 +1350,10 @@ void D3D12HelloTriangle::AddGround(Material groundMaterial) {
 // Main Function or Initialization Function
 void D3D12HelloTriangle::CreateScene(int numSpheres, float minSphereRadius, float maxSphereRadius) {
 	// Initialize random seed
-	srand(static_cast<unsigned int>(time(nullptr)));
+	field.seed=IsBenchMode() || wcsstr(GetCommandLineW(),L"--kerr2") ? 1234u : unsigned(time(nullptr));
+    wchar_t seedText[32]={};
+    if(GetEnvironmentVariableW(L"MAMAS_SEED",seedText,32)) field.seed=wcstoul(seedText,nullptr,10);
+    srand(field.seed);
 
 	// Define ground material and add ground
 	Material groundMaterial;
@@ -939,6 +1402,9 @@ void D3D12HelloTriangle::CreateAccelerationStructures() {
   //ProceduralGeometry proceduralSphere(-0.0f, -0.0f, -0.0f, 1.0f, 1.0f, 1.0f, m_device);
   m_sphere = new Sphere( 1.0f, m_device);
   m_planeMesh = new Plane(XMFLOAT3(-extraSpace, 0.f, -extraSpace), XMFLOAT3(5 * ceil(sqrt(numSpheres)) * maxSphereRadius + extraSpace, 0.f,5 * ceil(sqrt(numSpheres)) * maxSphereRadius+ extraSpace), m_device);
+  m_groundMin = XMFLOAT2(-extraSpace, -extraSpace);
+  m_groundMax = XMFLOAT2(5 * ceil(sqrt(numSpheres)) * maxSphereRadius + extraSpace,
+                         5 * ceil(sqrt(numSpheres)) * maxSphereRadius + extraSpace);
 
 
   BLASBuilder blasBuilder(m_device);
@@ -974,11 +1440,11 @@ void D3D12HelloTriangle::CreateAccelerationStructures() {
   m_commandList->Close();
   ID3D12CommandList *ppCommandLists[] = {m_commandList.Get()};
   m_commandQueue->ExecuteCommandLists(1, ppCommandLists);
-  m_fenceValue++;
-  m_commandQueue->Signal(m_fence.Get(), m_fenceValue);
-
-  m_fence->SetEventOnCompletion(m_fenceValue, m_fenceEvent);
-  WaitForSingleObject(m_fenceEvent, INFINITE);
+  // Use the same signal-then-increment convention as the render loop. The old
+  // increment-then-signal left m_fenceValue pointing at an already completed
+  // value, so the first frame did not wait and its allocator was reset while
+  // the GPU was still using it (D3D12 ERROR #552 COMMAND_ALLOCATOR_SYNC).
+  WaitForPreviousFrame();
 
   // Once the command list is finished executing, reset it to be reused for
   // rendering
@@ -1196,20 +1662,20 @@ void D3D12HelloTriangle::CreateRaytracingPipeline() {
   // exchanged between shaders, such as the HitInfo structure in the HLSL code.
   // It is important to keep this value as low as possible as a too high value
   // would result in unnecessary memory consumption and cache trashing.
-  pipeline.SetMaxPayloadSize(4 * sizeof(float) + sizeof(int)); // RGB + distance
+  pipeline.SetMaxPayloadSize(11 * sizeof(float)); // HitInfo: color, hitT, nextOrigin, seed, nextDir (44 bytes)
 
   // Upon hitting a surface, DXR can provide several attributes to the hit. In
   // our sample we just use the barycentric coordinates defined by the weights
   // u,v of the last two vertices of the triangle. The actual barycentrics can
   // be obtained using float3 barycentrics = float3(1.f-u-v, u, v);
-  pipeline.SetMaxAttributeSize(5 * sizeof(float)); // barycentric coordinates or uv corrdinates for sphere
+  pipeline.SetMaxAttributeSize(3 * sizeof(float)); // SphereAttributes: normal (triangles use 2 floats)
 
   // The raytracing process can shoot rays from existing hit points, resulting
   // in nested TraceRay calls. Our sample code traces only primary rays, which
   // then requires a trace depth of 1. Note that this recursion depth should be
   // kept to a minimum for best performance. Path tracing algorithms can be
   // easily flattened into a simple loop in the ray generation.
-  pipeline.SetMaxRecursionDepth(12);
+  pipeline.SetMaxRecursionDepth(1); // paths are traced iteratively in RayGen, hit shaders never call TraceRay
 
   // Compile the pipeline for execution on the GPU
   m_rtStateObject = pipeline.Generate();
@@ -1266,10 +1732,13 @@ void D3D12HelloTriangle::CreateRaytracingAccumulatedOutputBuffer() {
 	resDesc.MipLevels = 1;
 	resDesc.SampleDesc.Count = 1;
 
-	// Create the resource
+	// Create the resource. It is only ever accessed as a UAV by the RayGen
+	// shader (read + write), never copied, so it lives in UNORDERED_ACCESS for
+	// its whole lifetime and needs no transitions. Consecutive frames are
+	// already serialized by WaitForPreviousFrame().
 	ThrowIfFailed(m_device->CreateCommittedResource(
 		&nv_helpers_dx12::kDefaultHeapProps, D3D12_HEAP_FLAG_NONE, &resDesc,
-		D3D12_RESOURCE_STATE_COPY_SOURCE, nullptr,
+		D3D12_RESOURCE_STATE_UNORDERED_ACCESS, nullptr,
 		IID_PPV_ARGS(&m_accumulatedOutputResource)));
 }
 
@@ -1407,32 +1876,39 @@ void D3D12HelloTriangle::CreateShaderBindingTable() {
 	 // // #DXR Extra - Another ray type
 	 // m_sbtHelper.AddHitGroup(L"ShadowHitGroup", {});
   //}
+  // Every SBT record must provide ALL root parameters of the local root
+  // signature associated with its hit group, in order. Missing entries leave
+  // garbage in the record (e.g. an invalid descriptor table for the TLAS),
+  // which makes TraceRay from the hit shader hang the GPU (TDR).
+
+  // Sphere hit groups (CreateSphereHitGroupSignature): [b0 CBV transform, heap table]
   for (UINT i = 0; i < m_sphere->getSphereInstanceCount(); ++i)
   {
-	  m_sbtHelper.AddHitGroup(
-		  BaseObjectClass::m_hitGroups[i].first,
-		  { (void*)(m_sphere->getInstanceBuffer(i)->GetGPUVirtualAddress())
-					  });
+	  void* transformCB = (void*)(m_sphere->getInstanceBuffer(i)->GetGPUVirtualAddress());
+	  m_sbtHelper.AddHitGroup(BaseObjectClass::m_hitGroups[i].first, { transformCB, heapPointer });
 	  // #DXR Extra - Another ray type
-	  m_sbtHelper.AddHitGroup(BaseObjectClass::m_hitGroups[i].second, { (void*)(m_sphere->getInstanceBuffer(i)->GetGPUVirtualAddress()) });
+	  m_sbtHelper.AddHitGroup(BaseObjectClass::m_hitGroups[i].second, { transformCB, heapPointer });
   }
+
+  // Triangle hit groups (CreateHitSignature): [t0 SRV, t1 SRV, b0 CBV, b1 CBV, heap table]
+  const std::vector<void*> triangleHitParams = {
+	  (void*)(m_sphereMesh->vertexBuffer->GetGPUVirtualAddress()),
+	  (void*)(m_sphereMesh->indexBuffer->GetGPUVirtualAddress()),
+	  (void*)(m_perInstanceConstantBuffers[0]->GetGPUVirtualAddress()),
+	  (void*)(m_cameraBuffer->GetGPUVirtualAddress()),
+	  heapPointer };
 
   for (UINT i = 0; i < m_planeMesh->getPlaneInstanceCount(); ++i)
   {
-	  m_sbtHelper.AddHitGroup(L"PlaneHitGroup", { heapPointer });
+	  m_sbtHelper.AddHitGroup(L"PlaneHitGroup", triangleHitParams);
 	  // #DXR Extra - Another ray type
-	  m_sbtHelper.AddHitGroup(L"ShadowHitGroup", {});
+	  m_sbtHelper.AddHitGroup(L"ShadowHitGroup", triangleHitParams);
   }
 
   {
-	  m_sbtHelper.AddHitGroup(
-		  L"HitGroup",
-		  { (void*)(m_sphereMesh->vertexBuffer->GetGPUVirtualAddress()),
-		  (void*)(m_sphereMesh->indexBuffer->GetGPUVirtualAddress()),
-		   (void*)(m_perInstanceConstantBuffers[0]->GetGPUVirtualAddress()),
-		 (void*)(m_cameraBuffer->GetGPUVirtualAddress()) });
+	  m_sbtHelper.AddHitGroup(L"HitGroup", triangleHitParams);
 	  // #DXR Extra - Another ray type
-	  m_sbtHelper.AddHitGroup(L"ShadowHitGroup", {});
+	  m_sbtHelper.AddHitGroup(L"ShadowHitGroup", triangleHitParams);
   }
 
 
@@ -1527,8 +2003,10 @@ void D3D12HelloTriangle::UpdateCameraBuffer() {
   //memcpy(&matrices[0].r->m128_f32[0], glm::value_ptr(mat), 16 * sizeof(float));
 
   float fovAngleY = 45.0f * XM_PI / 180.0f;
-  matrices[1] =
-      XMMatrixPerspectiveFovRH(fovAngleY, m_aspectRatio, 0.1f, 1000.0f);
+  // Projection from the camera (left-handed like the view matrix; the field
+  // of view changes with zoom and sprint)
+  (void)fovAngleY;
+  matrices[1] = m_camera->GetProjectionMatrix();
 
   // Raytracing has to do the contrary of rasterization: rays are defined in
   // camera space, and are transformed into world space. To do this, we need to
@@ -1580,8 +2058,18 @@ void D3D12HelloTriangle::UpdateFrameIndexConstantBuffer() {
 	uint8_t* pData = nullptr;
 	ThrowIfFailed(m_frameIndexConstantBuffer->Map(0, nullptr, reinterpret_cast<void**>(&pData)));
 
+	// GPU layout of the RayGen cbuffer 'frameIndex' (b1). HLSL bools are 4 bytes,
+	// C++ bools are 1 byte, so the CPU-side FrameBuffer struct must not be
+	// copied as-is (its padding bytes would be read as part of cameraMoved).
+	struct FrameConstantsGPU {
+		float frameIndex;
+		UINT  cameraMoved;
+		UINT  frameCount; // monotonically increasing, seeds the RNG
+		float padding;
+	} constants = { m_frameBuffer.frameIndex, m_frameBuffer.cameraMoved ? 1u : 0u, m_time, 0.0f };
+
 	if (pData) {
-		memcpy(pData, &m_frameBuffer, sizeof(FrameBuffer)); // Copy actual data size
+		memcpy(pData, &constants, sizeof(constants));
 		m_frameIndexConstantBuffer->Unmap(0, nullptr);
 	}
 	else {
@@ -1597,11 +2085,9 @@ void D3D12HelloTriangle::UpdateFrameIndexConstantBuffer() {
 void D3D12HelloTriangle::OnButtonDown(UINT32 lParam) {
   //nv_helpers_dx12::CameraManip.setMousePosition(-GET_X_LPARAM(lParam),
   //                                              -GET_Y_LPARAM(lParam));
-  m_frameBuffer.cameraMoved = true;
-  m_frameBuffer.frameIndex = 0;
-
-
-  m_camera->OnKeyDown(lParam);
+  // Mouse buttons are not used. (This used to forward the click coordinates
+  // as a key code, which could trigger random movement keys.)
+  (void)lParam;
 }
 
 //--------------------------------------------------------------------------------------------------
@@ -1637,16 +2123,13 @@ void D3D12HelloTriangle::OnMouseMove(int deltaX, int deltaY) {
 
   //if (!inputs.lmb && !inputs.rmb && !inputs.mmb)
   //  return; // no mouse button pressed
-  m_frameBuffer.cameraMoved = true;
-  m_frameBuffer.frameIndex = 0;
-
-
   //inputs.ctrl = GetAsyncKeyState(VK_CONTROL);
   //inputs.shift = GetAsyncKeyState(VK_SHIFT);
   //inputs.alt = GetAsyncKeyState(VK_MENU);
 
   //CameraManip.mouseMove(-GET_X_LPARAM(lParam), -GET_Y_LPARAM(lParam), inputs);
-	m_camera->OnMouseMove(deltaX, deltaY);
+	if (m_kerrMode) return;  // the Kerr camera is a fixed ZAMO looking at the hole
+	m_camera->OnMouseMove(deltaX, deltaY); // the camera decides whether the view changed
 }
 
 //-----------------------------------------------------------------------------
@@ -2048,7 +2531,9 @@ void D3D12HelloTriangle::CreateSphere(float const radius, unsigned int const lon
 		//m_sphereMesh.indexCount = static_cast<UINT>(indices.size());
 
 	}
-	m_sphereMesh = new Mesh(vertices, indices, m_device);
+	for(size_t i=0;i<indices.size();i+=3)
+        field.mesh.push_back({vertices[indices[i]].position,1,vertices[indices[i+1]].position,0,vertices[indices[i+2]].position,0});
+    m_sphereMesh = new Mesh(vertices, indices, m_device);
 	
 }
 

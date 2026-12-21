@@ -6,8 +6,7 @@ struct ShadowHitInfo {
 
 struct SphereAttributes
 {
-	float2 uv;
-	float3 normal;
+	float3 normal; // must match Common.hlsl
 };
 
 [shader("closesthit")] void ShadowSphereClosestHit(inout ShadowHitInfo hit,

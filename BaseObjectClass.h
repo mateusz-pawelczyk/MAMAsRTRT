@@ -59,6 +59,7 @@ protected:
 	
 public:
 	static UINT totalInstanceCount;
+	static const Material& SceneMaterial(UINT i) { return m_materials.at(i); }
 	static ComPtr<ID3D12Resource> m_materialBuffer;
 	static std::vector<std::pair<std::wstring, std::wstring>> m_hitGroups;
 

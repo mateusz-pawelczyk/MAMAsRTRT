@@ -126,11 +126,10 @@ float3 HitAttribute(float3 vertexAttribute[3], BuiltInTriangleIntersectionAttrib
 
 [shader("closesthit")] void ClosestHit(inout HitInfo payload,
                                        Attributes attrib) {
-	if (payload.depth == 0)
-	{
-		payload.colorAndDistance = float4(0,0,1.0f, RayTCurrent());
-		return;
-	}
+	// Small mesh sphere near the origin: glows blue, as in the original project
+	// (the path ends here with this radiance, like a miss).
+	payload.color = float3(0.0f, 0.0f, 1.0f);
+	payload.hitT = -1.0f;
 	//float3 barycentrics =
 	//	float3(1.f - attrib.bary.x - attrib.bary.y, attrib.bary.x, attrib.bary.y);
 
@@ -382,7 +381,6 @@ float3 HitAttribute(float3 vertexAttribute[3], BuiltInTriangleIntersectionAttrib
 
 
 
-		payload.colorAndDistance = float4(0.0, 0.0, 1.0, RayTCurrent());;
 
 	
 	//payload.colorAndDistance = float4(reflectiveness * reflectionPayload.colorAndDistance.xyz + refractiveness * refractionPayload.colorAndDistance.xyz +(1-reflectiveness-refractiveness) * phongColor.xyz, RayTCurrent());;
@@ -390,82 +388,16 @@ float3 HitAttribute(float3 vertexAttribute[3], BuiltInTriangleIntersectionAttrib
 
 // #DXR Extra - Another ray type
 [shader("closesthit")] void PlaneClosestHit(inout HitInfo payload, Attributes attrib) {
-	if (payload.depth == 0) {
-		payload.colorAndDistance = float4(0.0f, 0.0f, 0.0f, RayTCurrent());
-		return;
-	}
-
-	
-
-	float3 cameraPos = GetCameraPositionFromViewMatrix(viewI);
+	// Lambertian ground plane: one scattering event, the ray generation
+	// shader traces the next ray (iterative path tracing).
 	float3 hitPosition = HitWorldPosition();
+	float3 N = float3(0.0f, 1.0f, 0.0f);
+	Material material = g_Materials[InstanceID()];
 
-	RayDesc ray;
-	ray.Origin = hitPosition;
-	ray.TMin = 0.01;
-	ray.TMax = 100000;
-
-	float3 D = normalize(WorldRayDirection());	// Ray Direction
-	float3 L = hitPosition - lightPosition;		// Light Direction
-	float3 N = float3(0.0f, 1.0f, 0.0f);		// Normal
-	Material material = g_Materials[InstanceID()];	// Material properties
-
-	uint seed = GenerateSeed(DispatchRaysIndex().xy, elapsedTime, payload.colorAndDistance.w);	
-
-
-	float3 albedo = material.albedo.rgb;
-	float3 scatter_direction = N + random_unit_vector(seed);
-
-	// Catch degenerate scatter direction
-	if (near_zero(scatter_direction))
-	{
+	float3 scatter_direction = N + random_unit_vector(payload.seed);
+	if (near_zero(scatter_direction))   // catch degenerate scatter direction
 		scatter_direction = N;
-	}
 
-	ray.Direction = scatter_direction;
-
-	HitInfo scatteredPayload;
-	scatteredPayload.colorAndDistance = float4(0, 0, 0, 0);
-	scatteredPayload.depth = payload.depth - 1;
-	TraceRay(SceneBVH, RAY_FLAG_NONE, 0xFF, 0, 0, 0, ray, scatteredPayload);
-
-
-	// AO parameters
-	const int numAOsamples = 4; 
-	float occlusionFactor = 0.0f;
-
-	//// Cast rays in the hemisphere to check for occlusion
-	//for (int i = 0; i < numAOsamples; ++i) {
-	//	seed = GenerateSeed(DispatchRaysIndex().xy, elapsedTime, payload.colorAndDistance.w);	
-	//	float3 randomDir = random_on_hemisphere(N, seed);
-
-	//	RayDesc aoRay;
-	//	aoRay.Origin = hitPosition; 
-	//	aoRay.Direction = randomDir;
-	//	aoRay.TMin = 0.01f;
-	//	aoRay.TMax = 5.0f; 
-
-	//	// Trace the ray
-	//	ShadowHitInfo aoPayload;
-	//	aoPayload.isHit = true;
-	//	TraceRay(SceneBVH, RAY_FLAG_SKIP_CLOSEST_HIT_SHADER | RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH, 0xFF, 1, 0, 1, aoRay, aoPayload); // 
-
-	//	// If the AO ray hits something, increment the occlusion factor
-	//	if (aoPayload.isHit) {
-	//		occlusionFactor += 1.0f;
-	//	}
-	//}
-
-	//// Final AO factor is the ratio of occluded rays to total rays
-	//occlusionFactor /= numAOsamples;
-
-
-
-	
-	//* scatteredPayload.colorAndDistance.rgb
-	payload.colorAndDistance = float4(albedo * scatteredPayload.colorAndDistance.rgb * (1.0f - occlusionFactor) , RayTCurrent());
-
-
-
-
+	float3 dir = normalize(scatter_direction);
+	SetScatter(payload, material.albedo.rgb, OffsetRayOrigin(hitPosition, N, dir), dir);
 }
